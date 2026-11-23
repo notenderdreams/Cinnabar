@@ -18,7 +18,7 @@ describe('PDF text selection', () => {
     );
 
     const selectionRule = styles.match(/\.textLayer ::selection\s*{([^}]*)}/)?.[1] ?? '';
-    expect(selectionRule).toContain('rgba(0, 122, 255');
+    expect(selectionRule).toContain('background: transparent');
     expect(selectionRule).not.toContain('rgba(255, 255, 255');
   });
 

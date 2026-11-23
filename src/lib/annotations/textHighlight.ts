@@ -161,7 +161,8 @@ export function normalizeSelectionRects(
       const hOverlap = Math.min(rect.right, existing.right) - Math.max(rect.left, existing.left);
       const vOverlap = Math.min(rect.bottom, existing.bottom) - Math.max(rect.top, existing.top);
 
-      if (hOverlap >= 0 && vOverlap >= 0) {
+      // Touching neighbour lines must stay separate; merging them boxes in unselected text.
+      if (hOverlap >= 0 && vOverlap > Math.min(rect.height, existing.height) * 0.5) {
         // Merge into single bounding box
         existing.left = Math.min(existing.left, rect.left);
         existing.right = Math.max(existing.right, rect.right);
