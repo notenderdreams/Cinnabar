@@ -31,7 +31,7 @@ describe('inline formatting persistence', () => {
       { type: 'link', attrs: { href: 'https://example.com' } },
       {
         type: 'textStyle',
-        attrs: { fontFamily: "'Lora Variable', Georgia, serif", fontSize: '20px' },
+        attrs: { fontFamily: "'Inter Variable', Arial, sans-serif", fontSize: '20px' },
       },
     ];
     const content = reopened(paragraph(marks));
@@ -42,7 +42,7 @@ describe('inline formatting persistence', () => {
       'textStyle',
     ]);
     const style = text?.marks.find((mark) => mark.type.name === 'textStyle');
-    expect(style?.attrs.fontFamily).toBe("'Lora Variable', Georgia, serif");
+    expect(style?.attrs.fontFamily).toBe("'Inter Variable', Arial, sans-serif");
     expect(style?.attrs.fontSize).toBe('20px');
   });
 
@@ -61,7 +61,7 @@ describe('inline formatting persistence', () => {
 
   test('text extraction for AI ignores font styling', () => {
     const content = paragraph([
-      { type: 'textStyle', attrs: { fontFamily: 'Caveat', fontSize: '30px' } },
+      { type: 'textStyle', attrs: { fontFamily: 'Kalam', fontSize: '30px' } },
     ]);
     expect(notebookText(content)).toBe('styled');
   });

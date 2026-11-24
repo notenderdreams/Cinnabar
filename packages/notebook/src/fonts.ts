@@ -1,5 +1,7 @@
 export interface NotebookFont {
   label: string;
+  /** What this font is for; shown to the AI so each face keeps a distinct job. */
+  role?: string;
   /** CSS stack; this exact string is what the document stores. */
   css: string;
   /** Loads the bundled face; absent for system stacks. Cached after first call. */
@@ -13,22 +15,50 @@ export const notebookFonts: readonly NotebookFont[] = [
   {
     label: 'Inter',
     css: "'Inter Variable', Arial, sans-serif",
+    role: 'clean sans for tables, data and dense reference facts',
     load: () => import('@fontsource-variable/inter'),
   },
   {
-    label: 'Lora',
-    css: "'Lora Variable', Georgia, serif",
-    load: () => import('@fontsource-variable/lora'),
+    label: 'Instrument Serif',
+    css: "'Instrument Serif', Georgia, serif",
+    role: 'the notebook title and major section headings (editorial display type)',
+    load: () => import('@fontsource/instrument-serif'),
   },
   {
     label: 'JetBrains Mono',
     css: "'JetBrains Mono Variable', monospace",
+    role: 'code, commands, identifiers and formula labels',
     load: () => import('@fontsource-variable/jetbrains-mono'),
   },
   {
-    label: 'Caveat',
-    css: "Caveat, 'Comic Sans MS', cursive",
-    load: () => import('@fontsource/caveat'),
+    label: 'Patrick Hand',
+    css: "'Patrick Hand', 'Comic Sans MS', cursive",
+    role: 'friendly tips, callout text, takeaways and short summaries',
+    load: () => import('@fontsource/patrick-hand'),
+  },
+  {
+    label: 'Patrick Hand SC',
+    css: "'Patrick Hand SC', 'Comic Sans MS', cursive",
+    role: 'short small-caps labels and tags such as KEY IDEA, DEFINITION, WARNING (four words or fewer)',
+    load: () => import('@fontsource/patrick-hand-sc'),
+  },
+  {
+    label: 'Reenie Beanie',
+    css: "'Reenie Beanie', 'Comic Sans MS', cursive",
+    role: 'quick scribbled asides and reminders of one or two lines; it renders small, so use fontSize 20 or more',
+    load: () => import('@fontsource/reenie-beanie'),
+  },
+  {
+    label: 'Short Stack',
+    css: "'Short Stack', 'Comic Sans MS', cursive",
+    role: 'mnemonics, memory tricks and fun facts',
+    load: () => import('@fontsource/short-stack'),
+  },
+  {
+    label: 'Edu NSW ACT Foundation',
+    css: "'Edu NSW ACT Foundation Variable', 'Comic Sans MS', cursive",
+    role: 'school-style worked examples, step-by-step solutions and practice questions',
+    load: () => import('@fontsource-variable/edu-nsw-act-foundation'),
   },
 ];
 
