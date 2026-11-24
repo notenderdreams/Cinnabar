@@ -12,7 +12,13 @@ import { BlockCommands, type BlockChoiceKind, type BlockChoice } from './BlockCo
 import { blockCommands } from './blockCommandItems';
 import type { NotebookReference } from './widgets';
 import { BubbleToolbar } from './BubbleToolbar';
-import { loadDocumentFonts, loadNotebookFont, notebookFonts } from './fonts';
+import {
+  embeddedFontChoices,
+  loadDocumentFonts,
+  loadNotebookFont,
+  notebookFonts,
+  registerEmbeddedFonts,
+} from './fonts';
 export type { BlockChoice, BlockChoiceKind } from './BlockCommands';
 export type { NotebookReference } from './widgets';
 export interface NotebookSelection {
@@ -198,6 +204,19 @@ export function NotebookEditor(props: Props) {
     }
     if (editor) requestNotebookReflow(editor.view);
   }, [editor, props.document]);
+  const fontChoices = [...notebookFonts, ...embeddedFontChoices(props.document.fonts)];
+  useEffect(() => {
+    if (!editor) return;
+    let cancelled = false;
+    const unregister = registerEmbeddedFonts(props.document.fonts);
+    void document.fonts.ready.then(() => {
+      if (!cancelled && !editor.isDestroyed) requestNotebookReflow(editor.view);
+    });
+    return () => {
+      cancelled = true;
+      unregister();
+    };
+  }, [editor, props.document.fonts]);
   useEffect(() => {
     if (!editor) return;
     let cancelled = false;
@@ -559,7 +578,7 @@ export function NotebookEditor(props: Props) {
                     }}
                   >
                     <option value="">Document default</option>
-                    {notebookFonts.map((font) => (
+                    {fontChoices.map((font) => (
                       <option key={font.css} value={font.css}>
                         {font.label}
                       </option>
@@ -808,7 +827,7 @@ export function NotebookEditor(props: Props) {
                       documentStyle('fontFamily', event.target.value);
                     }}
                   >
-                    {notebookFonts.map((font) => (
+                    {fontChoices.map((font) => (
                       <option key={font.css} value={font.css}>
                         {font.label}
                       </option>
@@ -901,7 +920,7 @@ export function NotebookEditor(props: Props) {
           pointerEvents: props.editable ? 'auto' : 'none',
         }}
       >
-        {editor && props.editable && <BubbleToolbar editor={editor} />}
+        {editor && props.editable && <BubbleToolbar editor={editor} fonts={fontChoices} />}
         <EditorContent editor={editor} className="notebook-editor-content" />
       </div>
       <BlockCommands editor={editor} onInsert={insert} loadChoices={props.loadBlockChoices} />

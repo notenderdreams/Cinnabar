@@ -3,7 +3,7 @@ import { useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor } from '@tiptap/core';
 import { isAllowedNotebookLink } from './extensions';
-import { loadNotebookFont, notebookFonts } from './fonts';
+import { loadNotebookFont } from './fonts';
 
 const marks = [
   ['bold', 'Bold', 'B', 'toggleBold'],
@@ -14,7 +14,13 @@ const marks = [
 ] as const;
 
 /** Floating formatting toolbar shown over a text selection. */
-export function BubbleToolbar({ editor }: { editor: Editor }) {
+export function BubbleToolbar({
+  editor,
+  fonts,
+}: {
+  editor: Editor;
+  fonts: readonly { label: string; css: string }[];
+}) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [href, setHref] = useState('');
   const [sizeDraft, setSizeDraft] = useState<string | null>(null);
@@ -124,7 +130,7 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
           }}
         >
           <option value="">Default</option>
-          {notebookFonts.map((font) => (
+          {fonts.map((font) => (
             <option key={font.css} value={font.css}>
               {font.label}
             </option>

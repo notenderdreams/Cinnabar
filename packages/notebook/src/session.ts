@@ -1,6 +1,7 @@
 import { getSchema } from '@tiptap/core';
 import { emptyNotebook, identifyBlocks, type NotebookDocument } from './document';
 import { notebookExtensions } from './extensions';
+import { MAX_EMBEDDED_FONTS, fontSource } from './fonts';
 
 export interface NotebookFile {
   format: 'cinnabar-notebook';
@@ -102,6 +103,18 @@ export function validateDocument(value: NotebookDocument): void {
       throw new Error('Invalid notebook image.');
     }
   }
+  const fonts = Object.values(value.fonts ?? {});
+  if (
+    fonts.length > MAX_EMBEDDED_FONTS ||
+    fonts.some(
+      (font) =>
+        !font ||
+        typeof font.label !== 'string' ||
+        font.label.length > 100 ||
+        !fontSource.test(font.dataUrl),
+    )
+  )
+    throw new Error('Invalid notebook font.');
 }
 
 export function createNotebook(title = 'Untitled notebook'): NotebookFile {

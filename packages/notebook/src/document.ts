@@ -6,6 +6,12 @@ export interface NotebookImageAsset {
   height: number;
 }
 
+/** A user-imported font file, embedded so the notebook renders on any machine. */
+export interface NotebookFontAsset {
+  label: string;
+  dataUrl: string;
+}
+
 export interface NotebookStyles {
   fontFamily: string;
   fontSize: number;
@@ -19,6 +25,8 @@ export interface NotebookDocument {
   content: JSONContent;
   styles: NotebookStyles;
   assets: Record<string, NotebookImageAsset>;
+  /** Optional so notebooks saved before font import open unchanged. */
+  fonts?: Record<string, NotebookFontAsset>;
   /** Explicit sheets, including blank or occupied sheets, survive content shrinkage. */
   minimumSheets: number;
 }
