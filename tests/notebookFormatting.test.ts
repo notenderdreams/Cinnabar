@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { getSchema, type JSONContent } from '@tiptap/core';
-import { notebookExtensions } from '@cinnabar/notebook/extensions';
+import { isAllowedNotebookLink, notebookExtensions } from '@cinnabar/notebook/extensions';
 import {
   createNotebook,
   parseNotebookFile,
@@ -73,5 +73,14 @@ describe('inline formatting persistence', () => {
     };
     const [block] = reopened(plain).content ?? [];
     expect(block?.content).toEqual(plain.content?.[0]?.content);
+  });
+
+  test('only http, https and mailto links are allowed, matching what saving accepts', () => {
+    for (const href of ['https://a.test', 'HTTP://a.test', 'mailto:me@a.test'])
+      expect(isAllowedNotebookLink(href)).toBe(true);
+    for (const href of ['javascript:alert(1)', 'ftp://a.test', 'file:///etc/passwd', 'a.test'])
+      expect(isAllowedNotebookLink(href)).toBe(false);
+    const link = { type: 'link', attrs: { href: 'ftp://a.test' } };
+    expect(() => reopened(paragraph([link]))).toThrow('Unsupported notebook link');
   });
 });

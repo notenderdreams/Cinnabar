@@ -199,8 +199,18 @@ export function NotebookEditor(props: Props) {
     if (editor) requestNotebookReflow(editor.view);
   }, [editor, props.document]);
   useEffect(() => {
-    loadDocumentFonts(props.document.content, props.document.styles.fontFamily);
-  }, [props.document.content, props.document.styles.fontFamily]);
+    if (!editor) return;
+    let cancelled = false;
+    // Page breaks depend on glyph metrics, so reflow once the faces have arrived.
+    void loadDocumentFonts(props.document.content, props.document.styles.fontFamily)
+      .then(() => document.fonts.ready)
+      .then(() => {
+        if (!cancelled && !editor.isDestroyed) requestNotebookReflow(editor.view);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editor, props.document.content, props.document.styles.fontFamily]);
   // Style changes can alter every line without a document transaction.
   useEffect(() => {
     if (editor)

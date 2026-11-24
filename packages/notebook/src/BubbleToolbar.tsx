@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor } from '@tiptap/core';
+import { isAllowedNotebookLink } from './extensions';
 import { loadNotebookFont, notebookFonts } from './fonts';
 
 const marks = [
@@ -16,6 +17,7 @@ const marks = [
 export function BubbleToolbar({ editor }: { editor: Editor }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [href, setHref] = useState('');
+  const [sizeDraft, setSizeDraft] = useState<string | null>(null);
   const linkInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (linkOpen) linkInput.current?.focus();
@@ -23,7 +25,13 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
-      if (editor.state.selection.empty || !editor.isEditable) return;
+      if (
+        editor.state.selection.empty ||
+        !editor.isEditable ||
+        editor.isActive('codeBlock') ||
+        editor.isActive('blockMath')
+      )
+        return;
       event.preventDefault();
       setHref((editor.getAttributes('link').href as string | undefined) ?? '');
       setLinkOpen(true);
@@ -42,8 +50,18 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
     }),
   });
   const run = () => editor.chain().focus();
+  // Clamp only once typing is done, so "14" is not rewritten at "1".
+  const commitSize = () => {
+    if (sizeDraft === null) return;
+    if (sizeDraft)
+      run()
+        .setFontSize(`${Math.max(8, Math.min(72, Number(sizeDraft)))}px`)
+        .run();
+    else run().unsetFontSize().run();
+    setSizeDraft(null);
+  };
   const applyLink = () => {
-    if (/^(https?:|mailto:)/i.test(href)) run().extendMarkRange('link').setLink({ href }).run();
+    if (isAllowedNotebookLink(href)) run().extendMarkRange('link').setLink({ href }).run();
     setLinkOpen(false);
   };
   return (
@@ -118,11 +136,14 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
           min="8"
           max="72"
           placeholder="Size"
-          value={state.size.replace(/px$/, '')}
-          onChange={(event) => {
-            const size = Math.max(8, Math.min(72, Number(event.target.value)));
-            if (event.target.value) run().setFontSize(`${size}px`).run();
-            else run().unsetFontSize().run();
+          value={sizeDraft ?? state.size.replace(/px$/, '')}
+          onChange={(event) => setSizeDraft(event.target.value)}
+          onBlur={commitSize}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commitSize();
+            }
           }}
         />
         <input

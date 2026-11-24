@@ -12,6 +12,9 @@ import UniqueID from '@tiptap/extension-unique-id';
 import { BLOCK_TYPES } from './document';
 import { notebookWidgets } from './widgets';
 
+/** Only these schemes may be saved; session validation enforces the same rule. */
+export const isAllowedNotebookLink = (url: string) => /^(https?:|mailto:)/i.test(url);
+
 // Keep original colors in the document; CSS adapts only their on-screen appearance.
 function themeColors(ink: unknown, fill: unknown) {
   const attributes: Record<string, string> = {};
@@ -180,7 +183,10 @@ const CaptionImage = Image.extend({
 
 export function notebookExtensions(editable = true) {
   return [
-    StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
+    StarterKit.configure({
+      undoRedo: false,
+      link: { openOnClick: false, isAllowedUri: (url) => isAllowedNotebookLink(url) },
+    }),
     TableKit.configure({ table: { resizable: editable, lastColumnResizable: true } }),
     CaptionImage.configure({
       allowBase64: true,

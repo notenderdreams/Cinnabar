@@ -58,5 +58,5 @@ export function loadDocumentFonts(content: unknown, defaultStack?: string) {
     Object.values(record).forEach(walk);
   };
   walk(content);
-  used.forEach((stack) => void loadNotebookFont(stack));
+  return Promise.all([...used].map((stack) => loadNotebookFont(stack) ?? Promise.resolve()));
 }
