@@ -1,6 +1,8 @@
 import type { JSONContent } from '@tiptap/core';
 import {
+  embeddedFontChoices,
   identifyBlocks,
+  notebookFonts,
   notebookText,
   validateDocument,
   type NotebookDocument,
@@ -30,6 +32,8 @@ interface AiBlockStyle {
   color: string | null;
   background: string | null;
   textAlign: 'left' | 'center' | 'right' | 'justify' | null;
+  /** A font name from the notebook's available fonts. */
+  fontFamily: string | null;
 }
 export interface AiNotebookEdit {
   op:
@@ -121,7 +125,11 @@ export function parseNotebookEdits(value: unknown): AiNotebookEdit[] {
       const style = item.style;
       if (
         !object(style) ||
-        !onlyKeys(style, ['fontSize', 'color', 'background', 'textAlign']) ||
+        !onlyKeys(style, ['fontSize', 'color', 'background', 'textAlign', 'fontFamily']) ||
+        !(
+          style.fontFamily === null ||
+          (typeof style.fontFamily === 'string' && style.fontFamily.length <= 60)
+        ) ||
         !(
           style.fontSize === null ||
           (typeof style.fontSize === 'number' && style.fontSize >= 8 && style.fontSize <= 72)
@@ -147,6 +155,18 @@ export function parseNotebookEdits(value: unknown): AiNotebookEdit[] {
       throw new Error('Incomplete notebook edit.');
   }
   return value as AiNotebookEdit[];
+}
+
+/** Font names the AI may use: bundled fonts plus the notebook's embedded ones. */
+export function availableFonts(document: Pick<NotebookDocument, 'fonts'>) {
+  return [...notebookFonts, ...embeddedFontChoices(document.fonts)];
+}
+
+function fontStack(name: string, document: Pick<NotebookDocument, 'fonts'>) {
+  const wanted = name.trim().toLowerCase();
+  const font = availableFonts(document).find((entry) => entry.label.toLowerCase() === wanted);
+  if (!font) throw new Error(`Unknown font: ${name}`);
+  return font.css;
 }
 
 export function notebookBlockIndex(document: NotebookDocument) {
@@ -306,9 +326,11 @@ export function applyNotebookEdits(
       parent.content ??= [];
       parent.content.splice(edit.op === 'prepend' ? 0 : parent.content.length, 0, ...blocks);
     } else if (edit.op === 'format') {
+      const { fontFamily, ...style } = edit.style!;
       target!.node.attrs = {
         ...target!.node.attrs,
-        ...Object.fromEntries(Object.entries(edit.style!).filter(([, value]) => value !== null)),
+        ...Object.fromEntries(Object.entries(style).filter(([, value]) => value !== null)),
+        ...(fontFamily === null ? {} : { fontFamily: fontStack(fontFamily, draft) }),
       };
     } else if (edit.op === 'delete') {
       target!.parent.content!.splice(target!.index, 1);

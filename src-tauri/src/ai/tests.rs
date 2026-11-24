@@ -174,3 +174,20 @@ fn temporary_directory_guard_removes_files() {
     drop(TempAiDirectory(path.clone()));
     assert!(!path.exists());
 }
+
+#[test]
+fn format_edits_accept_a_bounded_font_name() {
+    let style = |font: serde_json::Value| {
+        serde_json::json!({
+            "message":"Formatted","notebookText":null,"notebookImage":null,
+            "notebookEdits":[{
+                "op":"format", "targetId":"a", "anchorId":null, "content":null,
+                "style":{"fontSize":null,"color":null,"background":null,"textAlign":null,"fontFamily":font}
+            }]
+        })
+        .to_string()
+    };
+    assert!(parse_ai_output(&style(serde_json::json!("Lora"))).is_ok());
+    assert!(parse_ai_output(&style(serde_json::Value::Null)).is_ok());
+    assert!(parse_ai_output(&style(serde_json::json!("x".repeat(61)))).is_err());
+}

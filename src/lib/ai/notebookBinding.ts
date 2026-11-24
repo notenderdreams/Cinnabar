@@ -2,6 +2,7 @@ import { notebookText, type NotebookFile, type NotebookDocument } from '@cinnaba
 import type { AiNotebookContext, AiNotebookWrite } from './notebookActions';
 import {
   applyNotebookEdits,
+  availableFonts,
   notebookBlockIndex,
   type AiBlockContent,
   type AiNotebookReferenceOption,
@@ -34,6 +35,7 @@ export function independentNotebookContext(
     currentPage,
     blocks: notebookBlockIndex(file.document),
     references,
+    fonts: availableFonts(file.document).map((font) => font.label),
   };
 }
 export function applyAiNotebookWrite(

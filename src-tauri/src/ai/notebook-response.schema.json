@@ -111,9 +111,12 @@
                   "textAlign": {
                     "type": ["string", "null"],
                     "enum": [null, "left", "center", "right", "justify"]
+                  },
+                  "fontFamily": {
+                    "type": ["string", "null"]
                   }
                 },
-                "required": ["fontSize", "color", "background", "textAlign"],
+                "required": ["fontSize", "color", "background", "textAlign", "fontFamily"],
                 "additionalProperties": false
               },
               {

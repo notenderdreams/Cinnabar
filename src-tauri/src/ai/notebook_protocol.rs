@@ -29,6 +29,7 @@ struct BlockStyle {
     color: Option<String>,
     background: Option<String>,
     text_align: Option<String>,
+    font_family: Option<String>,
 }
 
 fn bounded(value: &Option<String>, limit: usize) -> bool {
@@ -138,6 +139,7 @@ pub(super) fn validate_edits(edits: &[NotebookEdit]) -> Result<()> {
                     .is_none_or(|size| size.is_finite() && (8.0..=72.0).contains(&size)),
                 "Invalid font size"
             );
+            ensure!(bounded(&style.font_family, 60), "Invalid font name");
             ensure!(
                 color(&style.color) && color(&style.background),
                 "Invalid block color"

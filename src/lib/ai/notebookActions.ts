@@ -27,6 +27,8 @@ export interface AiNotebookContext {
   title?: string;
   blocks?: ReturnType<typeof import('./notebookEdits').notebookBlockIndex>;
   references?: AiNotebookReferenceOption[];
+  /** Font names the AI may apply with a format edit. */
+  fonts?: string[];
   selection?: { blockIds: string[]; text: string };
 }
 
@@ -83,7 +85,8 @@ export function notebookInstructions(
           'Operations: append/prepend (targetId null means the document; a container ID means inside it), insert_before/insert_after/replace/delete/format (targetId required), move_before/move_after (targetId is the block being moved; anchorId is the destination block). Use exact IDs from the block index. Preserve unrequested content.',
           'content has kind, text, title, columns, attachmentId, referenceId; include every field with null for unused values. Kinds: markdown (text is Markdown), callout (text is Markdown), toggle (title and Markdown text), columns (columns is two or three Markdown strings), contents, pageBreak, image (attachmentId from available images; optional title is the caption), reference (referenceId from available references).',
           'Markdown supports headings, bold, italic, strike, code, links, quotes, nested lists, - [ ] checklists, tables, inline math, and display math. Use actual editable math and widget blocks, not screenshots or code fences around formulas.',
-          'style is only used by format: {fontSize:null,color:null,background:null,textAlign:null}; set desired values and leave others null. Font size is 8–72, colors are #rrggbb, alignment is left/center/right/justify.',
+          'style is only used by format: {fontSize:null,color:null,background:null,textAlign:null,fontFamily:null}; set desired values and leave others null. Font size is 8–72, colors are #rrggbb, alignment is left/center/right/justify, and fontFamily is one of the available font names.',
+          `Available fonts: ${JSON.stringify(context.fonts ?? [])}`,
           'For notebookEdits, notebookText and notebookImage must be null. Return notebookEdits:null for ordinary chat. Never invent attachment IDs, reference IDs, or block IDs.',
           `Editable block index: ${JSON.stringify(context.blocks)}`,
           'Block content contains structured formatting and math. Use it when rewriting to preserve unaffected text, marks, equations, and nested blocks. A missing content field means the block is too large for this context; ask the user to target a smaller block instead of guessing the omitted content.',

@@ -100,7 +100,13 @@ test('targeted replace, move, format and delete preserve other IDs and content',
       targetId: a,
       anchorId: null,
       content: null,
-      style: { fontSize: 18, color: '#123456', background: null, textAlign: 'center' },
+      style: {
+        fontSize: 18,
+        color: '#123456',
+        background: null,
+        textAlign: 'center',
+        fontFamily: null,
+      },
     },
     { op: 'delete', targetId: b, anchorId: null, content: null, style: null },
   ]);
@@ -200,4 +206,43 @@ test('AI block context preserves formatting and equations without sending embedd
   expect(
     notebookBlockIndex(file.document).find((block) => block.id === 'large')?.content,
   ).toBeUndefined();
+});
+
+test('AI format edits can set a block font by name, including embedded fonts, and reject unknown fonts', () => {
+  const file = createNotebook();
+  file.document.fonts = { abc: { label: 'Brand', dataUrl: 'data:font/woff2;base64,AAAA' } };
+  const initial = applyNotebookEdits(file.document, [append('Styled')]);
+  const id = notebookBlockIndex(initial).find((block) => block.text === 'Styled')!.id;
+  const format = (fontFamily: string | null): AiNotebookEdit => ({
+    op: 'format',
+    targetId: id,
+    anchorId: null,
+    content: null,
+    style: { fontSize: null, color: null, background: null, textAlign: null, fontFamily },
+  });
+  const block = (document: typeof initial) =>
+    document.content.content!.find((node) => node.attrs?.id === id)!;
+
+  expect(block(applyNotebookEdits(initial, [format('Lora')])).attrs?.fontFamily).toBe(
+    "'Lora Variable', Georgia, serif",
+  );
+  expect(block(applyNotebookEdits(initial, [format('brand')])).attrs?.fontFamily).toBe(
+    "'cinnabar-font-abc', sans-serif",
+  );
+  expect(() => applyNotebookEdits(initial, [format('Comic Sans')])).toThrow('Unknown font');
+  // null leaves the block's existing font alone
+  const styled = applyNotebookEdits(initial, [format('Lora')]);
+  expect(block(applyNotebookEdits(styled, [format(null)])).attrs?.fontFamily).toBe(
+    "'Lora Variable', Georgia, serif",
+  );
+});
+
+test('the AI is told which font names it may use', () => {
+  const file = createNotebook();
+  file.document.fonts = { abc: { label: 'Brand', dataUrl: 'data:font/woff2;base64,AAAA' } };
+  const context = independentNotebookContext(file, 1, 1, []);
+  const prompt = notebookInstructions(context);
+  expect(prompt).toContain('fontFamily');
+  expect(prompt).toContain('Lora');
+  expect(prompt).toContain('Brand');
 });
