@@ -11,6 +11,8 @@ import { GripVertical } from 'lucide-react';
 import { BlockCommands, type BlockChoiceKind, type BlockChoice } from './BlockCommands';
 import { blockCommands } from './blockCommandItems';
 import type { NotebookReference } from './widgets';
+import { BubbleToolbar } from './BubbleToolbar';
+import { loadDocumentFonts, loadNotebookFont, notebookFonts } from './fonts';
 export type { BlockChoice, BlockChoiceKind } from './BlockCommands';
 export type { NotebookReference } from './widgets';
 export interface NotebookSelection {
@@ -196,6 +198,9 @@ export function NotebookEditor(props: Props) {
     }
     if (editor) requestNotebookReflow(editor.view);
   }, [editor, props.document]);
+  useEffect(() => {
+    loadDocumentFonts(props.document.content, props.document.styles.fontFamily);
+  }, [props.document.content, props.document.styles.fontFamily]);
   // Style changes can alter every line without a document transaction.
   useEffect(() => {
     if (editor)
@@ -538,12 +543,17 @@ export function NotebookEditor(props: Props) {
                   Font{' '}
                   <select
                     value={state?.attrs?.fontFamily ?? ''}
-                    onChange={(event) => blockStyle('fontFamily', event.target.value || null)}
+                    onChange={(event) => {
+                      void loadNotebookFont(event.target.value);
+                      blockStyle('fontFamily', event.target.value || null);
+                    }}
                   >
                     <option value="">Document default</option>
-                    <option value="Arial, sans-serif">Sans</option>
-                    <option value="Georgia, serif">Serif</option>
-                    <option value="monospace">Mono</option>
+                    {notebookFonts.map((font) => (
+                      <option key={font.css} value={font.css}>
+                        {font.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label>
@@ -783,11 +793,16 @@ export function NotebookEditor(props: Props) {
                   Font{' '}
                   <select
                     value={props.document.styles.fontFamily}
-                    onChange={(event) => documentStyle('fontFamily', event.target.value)}
+                    onChange={(event) => {
+                      void loadNotebookFont(event.target.value);
+                      documentStyle('fontFamily', event.target.value);
+                    }}
                   >
-                    <option value="Arial, sans-serif">Sans</option>
-                    <option value="Georgia, serif">Serif</option>
-                    <option value="monospace">Mono</option>
+                    {notebookFonts.map((font) => (
+                      <option key={font.css} value={font.css}>
+                        {font.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label>
@@ -876,6 +891,7 @@ export function NotebookEditor(props: Props) {
           pointerEvents: props.editable ? 'auto' : 'none',
         }}
       >
+        {editor && props.editable && <BubbleToolbar editor={editor} />}
         <EditorContent editor={editor} className="notebook-editor-content" />
       </div>
       <BlockCommands editor={editor} onInsert={insert} loadChoices={props.loadBlockChoices} />

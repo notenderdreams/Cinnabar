@@ -3305,6 +3305,44 @@
   height: 24px;
   padding: 1px;
 }
+.notebook-bubble-menu > [role='toolbar'] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 420px;
+  padding: 4px;
+  color: var(--foreground);
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+}
+.notebook-bubble-menu button {
+  min-width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: inherit;
+}
+.notebook-bubble-menu button[aria-pressed='true'] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+}
+.notebook-bubble-menu button:focus-visible,
+.notebook-bubble-menu select:focus-visible,
+.notebook-bubble-menu input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.notebook-bubble-menu input[type='number'] {
+  width: 52px;
+}
+.notebook-bubble-menu input[type='color'] {
+  width: 26px;
+  height: 24px;
+  padding: 1px;
+}
 .notebook-error {
   display: flex;
   justify-content: space-between;
