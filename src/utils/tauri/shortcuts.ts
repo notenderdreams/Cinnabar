@@ -1,3 +1,6 @@
+import { commands } from '../../lib/bindings';
+import { unwrapNativeResult } from './runtime';
+
 type NativeMenuHandler = (action: string) => void;
 const nativeMenuHandlers = new Set<NativeMenuHandler>();
 let globalNativeMenuUnlisten: (() => void) | null = null;
@@ -44,4 +47,29 @@ export function listenToNativeMenuEvents(handler: NativeMenuHandler): () => void
       unlisten();
     }
   };
+}
+
+export interface ShortcutBinding {
+  id: string;
+  label: string;
+  default_accelerator: string | null;
+  accelerator: string | null;
+  category: string;
+  description: string;
+}
+
+export function getShortcutBindings(): Promise<ShortcutBinding[]> {
+  return commands.getRegisteredShortcuts();
+}
+
+/** Bind `id` to `accelerator` (`null` unbinds); rejects with the native conflict or parse message. */
+export async function changeShortcut(
+  id: string,
+  accelerator: string | null,
+): Promise<ShortcutBinding[]> {
+  return unwrapNativeResult(await commands.changeShortcut(id, accelerator));
+}
+
+export async function resetShortcut(id: string): Promise<ShortcutBinding[]> {
+  return unwrapNativeResult(await commands.resetShortcut(id));
 }

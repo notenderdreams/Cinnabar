@@ -1,24 +1,6 @@
+import { ShortcutEditor } from './ShortcutEditor';
+
 const SHORTCUT_GROUPS = [
-  {
-    title: 'Reading Layout',
-    items: [
-      { keys: ['Cmd / Ctrl', 'Shift', '1'], desc: 'Single Page' },
-      { keys: ['Cmd / Ctrl', 'Shift', '2'], desc: 'Side-by-Side Pages' },
-      { keys: ['Cmd / Ctrl', 'Shift', '3'], desc: 'Continuous Scroll' },
-    ],
-  },
-  {
-    title: 'Mouse & Gestures',
-    items: [
-      { keys: ['Double Click'], desc: 'Highlight / Remove Word Highlight' },
-      { keys: ['Triple Click'], desc: 'Highlight / Remove Line Highlight' },
-      { keys: ['Cmd / Ctrl', 'Wheel'], desc: 'Zoom In / Out Smoothly' },
-      { keys: ['Pinch'], desc: 'Trackpad Pinch to Zoom' },
-      { keys: ['Space', 'Drag'], desc: 'Pan / Hand Tool' },
-      { keys: ['Middle Click', 'Drag'], desc: 'Pan Viewport' },
-      { keys: ['Cmd', 'V'], desc: 'Paste Image at Mouse Cursor' },
-    ],
-  },
   {
     title: 'Annotation Tools',
     items: [
@@ -60,9 +42,11 @@ export function ShortcutsTab() {
       <div>
         <h3 className="mb-1 text-sm font-semibold text-[var(--foreground)]">Keyboard Shortcuts</h3>
         <p className="text-[11px] text-zinc-400">
-          Quick reference for document navigation, tool selection, and editing.
+          Click a shortcut to change it, then press the new keys. Esc cancels; Backspace unbinds.
         </p>
       </div>
+
+      <ShortcutEditor />
 
       <div className="flex flex-col gap-4">
         {SHORTCUT_GROUPS.map((group) => (

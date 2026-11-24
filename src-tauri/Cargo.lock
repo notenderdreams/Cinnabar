@@ -648,6 +648,7 @@ dependencies = [
  "image",
  "log",
  "lopdf",
+ "muda",
  "rfd",
  "rusqlite",
  "rusqlite_migration",

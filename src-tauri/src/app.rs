@@ -32,6 +32,15 @@ fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>) -> Result<()> {
     Ok(())
 }
 
+/// Rebuild the native menu so its accelerators match the current shortcut bindings.
+pub(crate) fn rebuild_menu(
+    app: &tauri::AppHandle,
+    shortcuts: &crate::shortcuts::ShortcutManager,
+) -> Result<()> {
+    app.set_menu(create_app_menu(app, shortcuts)?)?;
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let specta = commands::specta_builder();
     #[cfg(debug_assertions)]
@@ -49,8 +58,10 @@ pub fn run() -> Result<()> {
             let database_path = data_dir.join("library.sqlite3");
             app.manage(LibraryState::open(&database_path)?);
 
-            let menu = create_app_menu(app)?;
-            app.set_menu(menu)?;
+            let shortcuts =
+                crate::shortcuts::ShortcutManager::load(data_dir.join("shortcuts.json"));
+            app.set_menu(create_app_menu(app.handle(), &shortcuts)?)?;
+            app.manage(shortcuts);
 
             app.on_menu_event(|app_handle, event| {
                 let id = event.id().as_ref();

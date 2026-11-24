@@ -47,6 +47,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         platform::toggle_fullscreen_window,
         platform::exit_fullscreen_window,
         shortcuts::get_registered_shortcuts,
+        shortcuts::change_shortcut,
+        shortcuts::reset_shortcut,
         shortcuts::trigger_shortcut_action,
         pdf_ops::delete_pdf_page_native,
         pdf_ops::add_blank_page_below_native,

@@ -1,9 +1,11 @@
+use crate::shortcuts::ShortcutManager;
 use anyhow::Result;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
-pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
-    let handle = app.handle();
-
+pub(super) fn create_app_menu(
+    handle: &tauri::AppHandle,
+    shortcuts: &ShortcutManager,
+) -> Result<Menu<tauri::Wry>> {
     // macOS App Submenu
     let app_submenu = Submenu::with_items(
         handle,
@@ -17,7 +19,7 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
                 "settings",
                 "Preferences...",
                 true,
-                Some("CmdOrCtrl+,"),
+                shortcuts.accelerator("settings"),
             )?,
             &PredefinedMenuItem::separator(handle)?,
             &PredefinedMenuItem::services(handle, None)?,
@@ -36,28 +38,34 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
         "File",
         true,
         &[
-            &MenuItem::with_id(handle, "open_pdf", "Open PDF...", true, Some("CmdOrCtrl+O"))?,
+            &MenuItem::with_id(
+                handle,
+                "open_pdf",
+                "Open PDF...",
+                true,
+                shortcuts.accelerator("open_pdf"),
+            )?,
             &PredefinedMenuItem::separator(handle)?,
             &MenuItem::with_id(
                 handle,
                 "import_annotations",
                 "Import Annotations...",
                 true,
-                None::<&str>,
+                shortcuts.accelerator("import_annotations"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "export_annotations",
                 "Export Annotations...",
                 true,
-                None::<&str>,
+                shortcuts.accelerator("export_annotations"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "open_transfer_modal",
                 "Import & Export Annotations...",
                 true,
-                Some("CmdOrCtrl+S"),
+                shortcuts.accelerator("open_transfer_modal"),
             )?,
             &PredefinedMenuItem::separator(handle)?,
             &PredefinedMenuItem::close_window(handle, None)?,
@@ -91,14 +99,14 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
                 "toggle_theme",
                 "Toggle Light / Dark Mode",
                 true,
-                Some("CmdOrCtrl+Shift+L"),
+                shortcuts.accelerator("toggle_theme"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "toggle_invert",
                 "Invert PDF Colors",
                 true,
-                Some("CmdOrCtrl+I"),
+                shortcuts.accelerator("toggle_invert"),
             )?,
             &PredefinedMenuItem::separator(handle)?,
             &MenuItem::with_id(
@@ -106,31 +114,43 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
                 "view_continuous",
                 "Continuous Scroll",
                 true,
-                Some("CmdOrCtrl+Shift+3"),
+                shortcuts.accelerator("view_continuous"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "view_single",
                 "Single Page",
                 true,
-                Some("CmdOrCtrl+Shift+1"),
+                shortcuts.accelerator("view_single"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "view_spread",
                 "Side by Side",
                 true,
-                Some("CmdOrCtrl+Shift+2"),
+                shortcuts.accelerator("view_spread"),
             )?,
             &PredefinedMenuItem::separator(handle)?,
-            &MenuItem::with_id(handle, "zoom_in", "Zoom In", true, Some("CmdOrCtrl+="))?,
-            &MenuItem::with_id(handle, "zoom_out", "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+            &MenuItem::with_id(
+                handle,
+                "zoom_in",
+                "Zoom In",
+                true,
+                shortcuts.accelerator("zoom_in"),
+            )?,
+            &MenuItem::with_id(
+                handle,
+                "zoom_out",
+                "Zoom Out",
+                true,
+                shortcuts.accelerator("zoom_out"),
+            )?,
             &MenuItem::with_id(
                 handle,
                 "zoom_reset",
                 "Actual Size (100%)",
                 true,
-                Some("CmdOrCtrl+0"),
+                shortcuts.accelerator("zoom_reset"),
             )?,
             &PredefinedMenuItem::separator(handle)?,
             &MenuItem::with_id(
@@ -138,14 +158,14 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
                 "toggle_sidebar",
                 "Toggle Sidebar",
                 true,
-                Some("CmdOrCtrl+B"),
+                shortcuts.accelerator("toggle_sidebar"),
             )?,
             &MenuItem::with_id(
                 handle,
                 "toggle_zen",
                 "Toggle Zen Focus Mode",
                 true,
-                Some("F"),
+                shortcuts.accelerator("toggle_zen"),
             )?,
             &PredefinedMenuItem::fullscreen(handle, None)?,
         ],
@@ -173,7 +193,7 @@ pub(super) fn create_app_menu(app: &tauri::App) -> Result<Menu<tauri::Wry>> {
             "keyboard_shortcuts",
             "Keyboard Shortcuts",
             true,
-            Some("?"),
+            shortcuts.accelerator("keyboard_shortcuts"),
         )?],
     )?;
 
