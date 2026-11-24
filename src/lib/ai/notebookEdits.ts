@@ -148,7 +148,8 @@ export function parseNotebookEdits(value: unknown): AiNotebookEdit[] {
     );
     if (
       creates !== (item.content !== null) ||
-      (item.op === 'format') !== (item.style !== null) ||
+      (item.op === 'format' && item.style === null) ||
+      (!creates && item.op !== 'format' && item.style !== null) ||
       (!['append', 'prepend'].includes(String(item.op)) && !item.targetId) ||
       (String(item.op).startsWith('move_') && !item.anchorId)
     )
@@ -159,7 +160,13 @@ export function parseNotebookEdits(value: unknown): AiNotebookEdit[] {
 
 /** Font names the AI may use: bundled fonts plus the notebook's embedded ones. */
 export function availableFonts(document: Pick<NotebookDocument, 'fonts'>) {
-  return [...notebookFonts, ...embeddedFontChoices(document.fonts)];
+  return [
+    ...notebookFonts,
+    ...embeddedFontChoices(document.fonts).map((font) => ({
+      ...font,
+      role: 'imported by the user; use only when they ask for it',
+    })),
+  ];
 }
 
 function fontStack(name: string, document: Pick<NotebookDocument, 'fonts'>) {
@@ -317,21 +324,28 @@ export function applyNotebookEdits(
     }
     return null;
   };
+  const styleAttrs = (style: AiBlockStyle) => {
+    const { fontFamily, ...rest } = style;
+    return {
+      ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== null)),
+      ...(fontFamily === null ? {} : { fontFamily: fontStack(fontFamily, draft) }),
+    };
+  };
+  // A creating edit may style the top-level blocks it writes, so fonts apply in one batch.
+  const styled = (blocks: JSONContent[], style: AiBlockStyle | null) =>
+    style
+      ? blocks.map((block) => ({ ...block, attrs: { ...block.attrs, ...styleAttrs(style) } }))
+      : blocks;
   for (const edit of edits) {
     const target = edit.targetId ? find(edit.targetId) : null;
     if (edit.targetId && !target) throw new Error('The target block no longer exists.');
     if (edit.op === 'append' || edit.op === 'prepend') {
       const parent = target?.node ?? draft.content;
-      const blocks = content(edit.content!);
+      const blocks = styled(content(edit.content!), edit.style);
       parent.content ??= [];
       parent.content.splice(edit.op === 'prepend' ? 0 : parent.content.length, 0, ...blocks);
     } else if (edit.op === 'format') {
-      const { fontFamily, ...style } = edit.style!;
-      target!.node.attrs = {
-        ...target!.node.attrs,
-        ...Object.fromEntries(Object.entries(style).filter(([, value]) => value !== null)),
-        ...(fontFamily === null ? {} : { fontFamily: fontStack(fontFamily, draft) }),
-      };
+      target!.node.attrs = { ...target!.node.attrs, ...styleAttrs(edit.style!) };
     } else if (edit.op === 'delete') {
       target!.parent.content!.splice(target!.index, 1);
     } else if (edit.op === 'move_before' || edit.op === 'move_after') {
@@ -342,7 +356,7 @@ export function applyNotebookEdits(
       if (!anchor) throw new Error('The destination block no longer exists.');
       anchor.parent.content!.splice(anchor.index + (edit.op === 'move_after' ? 1 : 0), 0, moving);
     } else {
-      const blocks = content(edit.content!);
+      const blocks = styled(content(edit.content!), edit.style);
       if (edit.op === 'replace' && blocks[0])
         blocks[0].attrs = { ...blocks[0].attrs, id: edit.targetId };
       target!.parent.content!.splice(

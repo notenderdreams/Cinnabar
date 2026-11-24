@@ -187,7 +187,7 @@ fn format_edits_accept_a_bounded_font_name() {
         })
         .to_string()
     };
-    assert!(parse_ai_output(&style(serde_json::json!("Lora"))).is_ok());
+    assert!(parse_ai_output(&style(serde_json::json!("Inter"))).is_ok());
     assert!(parse_ai_output(&style(serde_json::Value::Null)).is_ok());
     assert!(parse_ai_output(&style(serde_json::json!("x".repeat(61)))).is_err());
 }

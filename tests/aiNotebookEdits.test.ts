@@ -4,6 +4,7 @@ import {
   editNotebook,
   openNotebookSession,
   undoNotebook,
+  notebookText,
   parseNotebookFile,
   serializeNotebook,
 } from '@cinnabar/notebook';
@@ -223,17 +224,17 @@ test('AI format edits can set a block font by name, including embedded fonts, an
   const block = (document: typeof initial) =>
     document.content.content!.find((node) => node.attrs?.id === id)!;
 
-  expect(block(applyNotebookEdits(initial, [format('Lora')])).attrs?.fontFamily).toBe(
-    "'Lora Variable', Georgia, serif",
+  expect(block(applyNotebookEdits(initial, [format('Inter')])).attrs?.fontFamily).toBe(
+    "'Inter Variable', Arial, sans-serif",
   );
   expect(block(applyNotebookEdits(initial, [format('brand')])).attrs?.fontFamily).toBe(
     "'cinnabar-font-abc', sans-serif",
   );
   expect(() => applyNotebookEdits(initial, [format('Comic Sans')])).toThrow('Unknown font');
   // null leaves the block's existing font alone
-  const styled = applyNotebookEdits(initial, [format('Lora')]);
+  const styled = applyNotebookEdits(initial, [format('Inter')]);
   expect(block(applyNotebookEdits(styled, [format(null)])).attrs?.fontFamily).toBe(
-    "'Lora Variable', Georgia, serif",
+    "'Inter Variable', Arial, sans-serif",
   );
 });
 
@@ -243,6 +244,41 @@ test('the AI is told which font names it may use', () => {
   const context = independentNotebookContext(file, 1, 1, []);
   const prompt = notebookInstructions(context);
   expect(prompt).toContain('fontFamily');
-  expect(prompt).toContain('Lora');
+  expect(prompt).toContain('Inter');
   expect(prompt).toContain('Brand');
+});
+
+test('a creating edit can style the blocks it writes, so fonts apply in the same batch', () => {
+  const heading: AiNotebookEdit = {
+    ...append('# Cell biology\n\nIntro line'),
+    style: {
+      fontSize: null,
+      color: null,
+      background: null,
+      textAlign: null,
+      fontFamily: 'Instrument Serif',
+    },
+  };
+  const plain = append('Body text');
+  const document = applyNotebookEdits(createNotebook().document, [heading, plain]);
+  const styled = document.content.content!.filter((node) => node.attrs?.fontFamily);
+  expect(styled.map((node) => notebookText(node))).toEqual(['Cell biology', 'Intro line']);
+  expect(styled[0].attrs?.fontFamily).toBe("'Instrument Serif', Georgia, serif");
+  expect(JSON.stringify(document)).toContain('Body text');
+  const unknown = { ...heading, style: { ...heading.style!, fontFamily: 'Papyrus' } };
+  expect(() => applyNotebookEdits(createNotebook().document, [unknown])).toThrow('Unknown font');
+  // delete and move still must not carry a style
+  expect(() =>
+    parseNotebookEdits([
+      { op: 'delete', targetId: 'a', anchorId: null, content: null, style: heading.style },
+    ]),
+  ).toThrow('Incomplete notebook edit');
+});
+
+test('the AI is told what role each font plays and to stay restrained', () => {
+  const prompt = notebookInstructions(independentNotebookContext(createNotebook(), 1, 1, []));
+  expect(prompt).toContain('Instrument Serif');
+  expect(prompt).toMatch(/Instrument Serif[^\n]*title/i);
+  expect(prompt).toMatch(/Reenie Beanie[^\n]*aside/i);
+  expect(prompt).toMatch(/at most (two|three|2|3)/i);
 });

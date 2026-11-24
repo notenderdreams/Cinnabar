@@ -35,7 +35,10 @@ export function independentNotebookContext(
     currentPage,
     blocks: notebookBlockIndex(file.document),
     references,
-    fonts: availableFonts(file.document).map((font) => font.label),
+    fonts: availableFonts(file.document).map((font) => ({
+      name: font.label,
+      use: font.role ?? null,
+    })),
   };
 }
 export function applyAiNotebookWrite(
