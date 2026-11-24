@@ -20,6 +20,18 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
   useEffect(() => {
     if (linkOpen) linkInput.current?.focus();
   }, [linkOpen]);
+  useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      if (editor.state.selection.empty || !editor.isEditable) return;
+      event.preventDefault();
+      setHref((editor.getAttributes('link').href as string | undefined) ?? '');
+      setLinkOpen(true);
+    };
+    const dom = editor.view.dom;
+    dom.addEventListener('keydown', open);
+    return () => dom.removeEventListener('keydown', open);
+  }, [editor]);
   const state = useEditorState({
     editor,
     selector: ({ editor: instance }) => ({
