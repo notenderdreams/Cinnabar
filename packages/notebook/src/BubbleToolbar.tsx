@@ -2,7 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor } from '@tiptap/core';
-import { Bold, Code, Italic, Link, Minus, Plus, Strikethrough, Underline } from 'lucide-react';
+import { NodeSelection } from '@tiptap/pm/state';
+import {
+  Bold,
+  Code,
+  Italic,
+  Link,
+  Minus,
+  Plus,
+  Strikethrough,
+  Trash2,
+  Underline,
+} from 'lucide-react';
+import { deleteTopLevelBlock } from './blockDelete';
 import { isAllowedNotebookLink } from './extensions';
 import { FontPicker } from './FontPicker';
 import { loadNotebookFont } from './fonts';
@@ -55,6 +67,7 @@ export function BubbleToolbar({
     selector: ({ editor: instance }) => ({
       active: marks.map(([name]) => instance.isActive(name)),
       link: instance.isActive('link'),
+      blockSelected: instance.state.selection instanceof NodeSelection,
       family: (instance.getAttributes('textStyle').fontFamily as string | undefined) ?? '',
       size: (instance.getAttributes('textStyle').fontSize as string | undefined) ?? '',
     }),
@@ -192,6 +205,25 @@ export function BubbleToolbar({
           defaultValue="#fff2a8"
           onChange={(event) => run().setHighlight({ color: event.target.value }).run()}
         />
+        {state.blockSelected && (
+          <>
+            <span className="notebook-bubble-divider" role="separator" />
+            <button
+              type="button"
+              className="notebook-bubble-danger"
+              aria-label="Delete block"
+              title="Delete block"
+              onClick={() => {
+                editor.view.dispatch(
+                  deleteTopLevelBlock(editor.state, editor.state.selection.from).scrollIntoView(),
+                );
+                editor.commands.focus();
+              }}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+            </button>
+          </>
+        )}
         {linkOpen && (
           <input
             type="url"

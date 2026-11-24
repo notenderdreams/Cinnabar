@@ -3387,6 +3387,9 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+.notebook-bubble-menu .notebook-bubble-danger:hover {
+  color: var(--destructive);
+}
 .notebook-bubble-divider {
   align-self: stretch;
   width: 1px;
