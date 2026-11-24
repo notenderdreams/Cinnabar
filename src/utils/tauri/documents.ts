@@ -72,6 +72,16 @@ export async function tauriOpenImage(): Promise<{
   return null;
 }
 
+export async function tauriOpenFont(): Promise<{ fileName: string; data: Uint8Array } | null> {
+  try {
+    const res = await commands.openFontDialog();
+    if (res) return { fileName: res.file_name, data: new Uint8Array(res.data) };
+  } catch (err) {
+    console.warn('Tauri open font dialog error:', err);
+  }
+  return null;
+}
+
 export async function tauriSavePdf(
   pdfBytes: Uint8Array,
   defaultName: string,

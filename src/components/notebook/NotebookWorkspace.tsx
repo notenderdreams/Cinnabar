@@ -20,7 +20,12 @@ import { useViewportZoom, type ZoomStepRequest } from '../../hooks/useViewportZo
 import { centerPageInViewport, fitPageZoom } from '../../lib/pdf/fitViewport';
 import { useNotebookSession } from '../../hooks/useNotebookSession';
 import type { NotebookTarget } from '../../lib/notebook/navigation';
-import { saveNotebookFile, tauriOpenImage, tauriReadFile } from '../../utils/tauriBridge';
+import {
+  saveNotebookFile,
+  tauriOpenFont,
+  tauriOpenImage,
+  tauriReadFile,
+} from '../../utils/tauriBridge';
 
 export function NotebookWorkspace({
   onBack,
@@ -420,6 +425,8 @@ export function NotebookWorkspace({
                 controlsHost={null}
                 loadBlockChoices={loadNotebookBlockChoices}
                 onOpenReference={(reference) => void openReference(reference)}
+                onPickFont={tauriOpenFont}
+                onError={notebook.setError}
                 onPickImage={async () => {
                   const image = await tauriOpenImage();
                   if (!image) return null;

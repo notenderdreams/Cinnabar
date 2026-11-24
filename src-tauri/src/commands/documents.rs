@@ -1,6 +1,6 @@
 use super::dialog::{
-    DialogGuard, IS_DIRECTORY_DIALOG_OPEN, IS_IMAGE_DIALOG_OPEN, IS_JSON_DIALOG_OPEN,
-    IS_PDF_DIALOG_OPEN, IS_SAVE_JSON_DIALOG_OPEN, IS_SAVE_PDF_DIALOG_OPEN,
+    DialogGuard, IS_DIRECTORY_DIALOG_OPEN, IS_FONT_DIALOG_OPEN, IS_IMAGE_DIALOG_OPEN,
+    IS_JSON_DIALOG_OPEN, IS_PDF_DIALOG_OPEN, IS_SAVE_JSON_DIALOG_OPEN, IS_SAVE_PDF_DIALOG_OPEN,
 };
 use super::error::{command_error, CommandResult};
 use crate::documents::{
@@ -9,7 +9,15 @@ use crate::documents::{
 };
 use anyhow::Context;
 use base64::Engine;
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+/// Fonts are embedded in notebooks, so reads stop one byte past the 2 MB limit and the
+/// frontend reports the file as too large.
+const MAX_FONT_READ_BYTES: u64 = 2 * 1024 * 1024 + 1;
 
 #[tauri::command]
 #[specta::specta]
@@ -44,6 +52,27 @@ pub fn open_image_dialog() -> Option<OpenImageResult> {
         file_name: file_name(&file, "image.png"),
         file_path: file.to_string_lossy().into_owned(),
         data_url: format!("data:{mime_type};base64,{encoded}"),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_font_dialog() -> Option<OpenFileResult> {
+    let _guard = DialogGuard::try_acquire(&IS_FONT_DIALOG_OPEN)?;
+    let file = rfd::FileDialog::new()
+        .add_filter("Font", &["ttf", "otf", "woff2"])
+        .set_title("Import Font")
+        .pick_file()?;
+    let mut data = Vec::new();
+    File::open(&file)
+        .and_then(|font| font.take(MAX_FONT_READ_BYTES).read_to_end(&mut data))
+        .with_context(|| format!("failed to read font {}", file.display()))
+        .map_err(log_error)
+        .ok()?;
+    Some(OpenFileResult {
+        file_name: file_name(&file, "font.ttf"),
+        file_path: file.to_string_lossy().into_owned(),
+        data,
     })
 }
 
