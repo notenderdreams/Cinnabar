@@ -13,7 +13,9 @@ import { blockCommands } from './blockCommandItems';
 import type { NotebookReference } from './widgets';
 import { BubbleToolbar } from './BubbleToolbar';
 import {
+  MAX_EMBEDDED_FONTS,
   embeddedFontChoices,
+  importNotebookFont,
   loadDocumentFonts,
   loadNotebookFont,
   notebookFonts,
@@ -47,6 +49,8 @@ interface Props {
   controlsHost: HTMLElement | null;
   onRequestControls?: () => void;
   onPickImage?: () => Promise<File | null>;
+  onPickFont?: () => Promise<{ fileName: string; data: Uint8Array } | null>;
+  onError?: (message: string) => void;
   loadBlockChoices?: (kind: BlockChoiceKind) => Promise<BlockChoice[]>;
   onOpenReference?: (reference: NotebookReference) => void;
   onSelectionChange?: (selection: NotebookSelection) => void;
@@ -405,6 +409,22 @@ export function NotebookEditor(props: Props) {
       image.src = src;
     };
     reader.readAsDataURL(file);
+  };
+  const importFont = async () => {
+    const file = await props.onPickFont?.();
+    if (!file) return;
+    try {
+      const doc = current.current.document;
+      const font = importNotebookFont(file.fileName, file.data);
+      if (!doc.fonts?.[font.id] && Object.keys(doc.fonts ?? {}).length >= MAX_EMBEDDED_FONTS)
+        throw new Error(`A notebook can embed at most ${MAX_EMBEDDED_FONTS} fonts.`);
+      current.current.onChange({
+        ...doc,
+        fonts: { ...doc.fonts, [font.id]: { label: font.label, dataUrl: font.dataUrl } },
+      });
+    } catch (failure) {
+      current.current.onError?.(failure instanceof Error ? failure.message : String(failure));
+    }
   };
   return (
     <>
@@ -818,6 +838,11 @@ export function NotebookEditor(props: Props) {
             <details>
               <summary>Document appearance</summary>
               <div className="notebook-control-row">
+                {props.onPickFont && (
+                  <button type="button" onClick={() => void importFont()}>
+                    Import font…
+                  </button>
+                )}
                 <label>
                   Font{' '}
                   <select
@@ -920,7 +945,13 @@ export function NotebookEditor(props: Props) {
           pointerEvents: props.editable ? 'auto' : 'none',
         }}
       >
-        {editor && props.editable && <BubbleToolbar editor={editor} fonts={fontChoices} />}
+        {editor && props.editable && (
+          <BubbleToolbar
+            editor={editor}
+            fonts={fontChoices}
+            defaultSize={props.document.styles.fontSize}
+          />
+        )}
         <EditorContent editor={editor} className="notebook-editor-content" />
       </div>
       <BlockCommands editor={editor} onInsert={insert} loadChoices={props.loadBlockChoices} />

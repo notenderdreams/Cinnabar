@@ -2,24 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import { useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor } from '@tiptap/core';
+import { Bold, Code, Italic, Link, Minus, Plus, Strikethrough, Underline } from 'lucide-react';
 import { isAllowedNotebookLink } from './extensions';
+import { FontPicker } from './FontPicker';
 import { loadNotebookFont } from './fonts';
 
 const marks = [
-  ['bold', 'Bold', 'B', 'toggleBold'],
-  ['italic', 'Italic', 'I', 'toggleItalic'],
-  ['underline', 'Underline', 'U', 'toggleUnderline'],
-  ['strike', 'Strikethrough', 'S', 'toggleStrike'],
-  ['code', 'Code', '</>', 'toggleCode'],
+  ['bold', 'Bold', Bold, 'toggleBold'],
+  ['italic', 'Italic', Italic, 'toggleItalic'],
+  ['underline', 'Underline', Underline, 'toggleUnderline'],
+  ['strike', 'Strikethrough', Strikethrough, 'toggleStrike'],
+  ['code', 'Code', Code, 'toggleCode'],
 ] as const;
 
 /** Floating formatting toolbar shown over a text selection. */
 export function BubbleToolbar({
   editor,
   fonts,
+  defaultSize,
 }: {
   editor: Editor;
   fonts: readonly { label: string; css: string }[];
+  defaultSize: number;
 }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [href, setHref] = useState('');
@@ -56,14 +60,22 @@ export function BubbleToolbar({
     }),
   });
   const run = () => editor.chain().focus();
-  // Clamp only once typing is done, so "14" is not rewritten at "1".
+  const clampSize = (value: number) => Math.max(8, Math.min(72, Math.round(value)));
+  const currentSize = () => Number(sizeDraft ?? parseFloat(state.size)) || defaultSize;
+  // Typed sizes apply on blur/Enter, so "14" is not rewritten at "1".
   const commitSize = () => {
     if (sizeDraft === null) return;
     if (sizeDraft)
       run()
-        .setFontSize(`${Math.max(8, Math.min(72, Number(sizeDraft)))}px`)
+        .setFontSize(`${clampSize(Number(sizeDraft))}px`)
         .run();
     else run().unsetFontSize().run();
+    setSizeDraft(null);
+  };
+  const stepSize = (delta: number) => {
+    run()
+      .setFontSize(`${clampSize(currentSize() + delta)}px`)
+      .run();
     setSizeDraft(null);
   };
   const applyLink = () => {
@@ -92,7 +104,7 @@ export function BubbleToolbar({
           }
         }}
       >
-        {marks.map(([name, label, glyph, command], index) => (
+        {marks.map(([name, label, Icon, command], index) => (
           <button
             key={name}
             type="button"
@@ -101,7 +113,7 @@ export function BubbleToolbar({
             aria-pressed={state.active[index]}
             onClick={() => run()[command]().run()}
           >
-            {glyph}
+            <Icon size={15} aria-hidden="true" />
           </button>
         ))}
         <button
@@ -117,50 +129,66 @@ export function BubbleToolbar({
             }
           }}
         >
-          ↗
+          <Link size={15} aria-hidden="true" />
         </button>
-        <select
-          aria-label="Font"
+        <span className="notebook-bubble-divider" role="separator" />
+        <FontPicker
           value={state.family}
-          onChange={(event) => {
-            const css = event.target.value;
+          fonts={fonts}
+          onPick={(css) => {
             void loadNotebookFont(css);
             if (css) run().setFontFamily(css).run();
             else run().unsetFontFamily().run();
           }}
-        >
-          <option value="">Default</option>
-          {fonts.map((font) => (
-            <option key={font.css} value={font.css}>
-              {font.label}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          aria-label="Font size"
-          min="8"
-          max="72"
-          placeholder="Size"
-          value={sizeDraft ?? state.size.replace(/px$/, '')}
-          onChange={(event) => setSizeDraft(event.target.value)}
-          onBlur={commitSize}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              commitSize();
-            }
-          }}
         />
+        <div className="notebook-size-stepper" role="group" aria-label="Font size">
+          <button
+            type="button"
+            aria-label="Decrease font size"
+            disabled={currentSize() <= 8}
+            onClick={() => stepSize(-1)}
+          >
+            <Minus size={13} aria-hidden="true" />
+          </button>
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="Font size in pixels"
+            placeholder={String(defaultSize)}
+            value={sizeDraft ?? (state.size ? String(Math.round(parseFloat(state.size))) : '')}
+            onChange={(event) => setSizeDraft(event.target.value.replace(/\D/g, '').slice(0, 2))}
+            onBlur={commitSize}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitSize();
+              } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                stepSize(event.key === 'ArrowUp' ? 1 : -1);
+              }
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Increase font size"
+            disabled={currentSize() >= 72}
+            onClick={() => stepSize(1)}
+          >
+            <Plus size={13} aria-hidden="true" />
+          </button>
+        </div>
+        <span className="notebook-bubble-divider" role="separator" />
         <input
           type="color"
           aria-label="Text color"
+          title="Text color"
           defaultValue="#222222"
           onChange={(event) => run().setColor(event.target.value).run()}
         />
         <input
           type="color"
           aria-label="Highlight color"
+          title="Highlight color"
           defaultValue="#fff2a8"
           onChange={(event) => run().setHighlight({ color: event.target.value }).run()}
         />
