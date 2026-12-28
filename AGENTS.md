@@ -2,7 +2,7 @@
 
 ## Project
 
-Cinnabar is a Tauri-only desktop PDF reader and annotation studio built with React 19, TypeScript, Vite, PDF.js, Tailwind CSS 4, and Tauri 2. It supports macOS, Windows, and Linux. Browser deployment and mobile are not supported. Vite serves and builds the frontend for Tauri; the frontend scripts support the desktop build, not a browser product.
+Cinnabar is a desktop PDF reader and annotation studio transitioning from Tauri to a native Rust/GPUI application. The existing Tauri application uses React 19, TypeScript, Vite, PDF.js, and Tailwind CSS 4; it remains available during the transition. The native port is incomplete. Desktop targets are macOS, Windows, and Linux; browser deployment and mobile are not supported. Vite serves and builds the Tauri frontend, not a browser product.
 
 Use Bun for all JavaScript dependency and script commands. Keep the existing Vite and Tauri setup unless the task explicitly requires an architectural change.
 
@@ -23,6 +23,12 @@ bunx tsc --noEmit
 bun run build:frontend
 bun run build
 
+cargo run -p cinnabar-desktop
+cargo run -p cinnabar-desktop -- "/path/to/document.pdf"
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
@@ -34,6 +40,9 @@ See `DEVELOPMENT.md` when setup, build prerequisites, or release output details 
 
 ## Code map
 
+- `crates/cinnabar-desktop/`: native GPUI shell, library, and reader.
+- `crates/cinnabar-pdf/`: native PDF metadata, text selection, and bounded rendering; PDFKit on macOS and PDFium on Windows/Linux.
+- `crates/cinnabar-core/`: shared library persistence and AI implementation used by desktop adapters.
 - `src/App.tsx`: application orchestration and top-level reader state.
 - `src/components/`: UI implementations grouped into viewer, annotations, dashboard, layout, modals, settings, AI, and shared UI folders.
 - `src/hooks/`: stateful PDF, document session, page mutation, annotation, snippet, keyboard, theme, and AI behavior.
@@ -44,19 +53,17 @@ See `DEVELOPMENT.md` when setup, build prerequisites, or release output details 
 - `src-tauri/src/app/menu.rs`: native application menu definitions.
 - `src-tauri/src/commands/`: Tauri command adapters grouped by domain.
 - `src-tauri/src/commands/mod.rs`: the complete native command inventory.
-- `src-tauri/src/ai/`: provider discovery, CLI protocol, request execution, temporary workspace cleanup, and AI data types.
 - `src-tauri/src/documents/`: file reads and writes, data types, and bounded directory scanning.
 - `src-tauri/src/pdf/` and `src-tauri/src/media.rs`: PDF page processing, fingerprints, and image encoding.
-- `src-tauri/src/library/`: library state, database setup, migrations, queries, and file reconciliation.
 - `src-tauri/capabilities/`: desktop permissions.
 
 Ask the user before adding any new UI element. Keep the notebook clean, without additional headers, bottom bars, or decorative outlines.
 
-Use `src/index.css` as the source of truth when changing UI styles. Preserve accessibility, keyboard focus, and equivalent light/dark behavior; avoid duplicating a second styling system in components.
+For the Tauri UI, use `src/index.css` as the source of truth when changing styles. Preserve accessibility, keyboard focus, and equivalent light/dark behavior in both applications.
 
 ## Native boundary
 
-UI code accesses native behavior through `src/utils/tauriBridge.ts`. Use native Tauri behavior for product workflows. Do not add browser file pickers, download links, or browser-only fallback implementations. Keep native imports and local-path access in bridge modules rather than components. Retain DOM, canvas, PDF.js, and IndexedDB behavior used by the Tauri webview; these are desktop implementation tools.
+Tauri UI code accesses native behavior through `src/utils/tauriBridge.ts`. Use native desktop behavior for product workflows. Do not add browser file pickers, download links, or browser-only fallback implementations. Keep Tauri imports and local-path access in bridge modules rather than components. Retain DOM, canvas, PDF.js, and IndexedDB behavior used by the Tauri webview; these are desktop implementation tools. The GPUI desktop uses shared core modules directly rather than the Tauri bridge.
 
 When adding or changing a Rust command:
 
@@ -78,19 +85,20 @@ Preserve macOS, Windows, and Linux support in native changes. Prefer Tauri APIs 
 
 ## PDF and persistence invariants
 
-- Reuse the configured PDF.js worker from `src/lib/pdf/pdfWorker.ts`.
+- In the Tauri frontend, reuse the configured PDF.js worker from `src/lib/pdf/pdfWorker.ts`.
 - Keep expensive PDF loading and rendering lazy and cancelable. Clean up PDF.js loading tasks, render tasks, observers, timers, object URLs, and event listeners.
 - Avoid eagerly rendering every page or every library cover. Library and thumbnail work must remain bounded for large documents and directories.
 - Keep app chrome styling separate from rendered PDF content and preserve existing PDF page filter behavior.
-- Route native reads, writes, dialogs, directory scans, and clipboard operations through the bridge.
+- Route Tauri frontend reads, writes, dialogs, directory scans, and clipboard operations through the bridge.
 - Preserve localStorage keys, IndexedDB records, annotation JSON, recent-document data, and saved-directory formats. Include an explicit migration when a stored shape must change.
+- Do not assume browser localStorage or IndexedDB data has migrated to the native port. Native highlights are currently temporary.
 - Page mutations must keep annotations, snippets, current-page state, and the saved PDF synchronized.
 
 ## AI integration
 
 AI explanations currently use a locally installed Codex CLI from the desktop app; this is a preview boundary, not the final provider architecture.
 
-Preserve the current safety properties when changing it: Codex prompts go through stdin, temporary files are cleaned up, requests can be cancelled, execution has a timeout, structured output is validated, and Codex runs with the restricted non-interactive arguments defined in `src-tauri/src/ai/protocol.rs`. Request execution and cleanup live in `src-tauri/src/ai/runner.rs` and `src-tauri/src/ai/workspace.rs`.
+Preserve the current safety properties when changing it: Codex prompts go through stdin, temporary files are cleaned up, requests can be cancelled, execution has a timeout, structured output is validated, and Codex runs with the restricted non-interactive arguments defined in `crates/cinnabar-core/src/ai/protocol.rs`. Request execution and cleanup live in `crates/cinnabar-core/src/ai/runner.rs` and `crates/cinnabar-core/src/ai/workspace.rs`. Native assistant integration is in progress; do not assume live provider verification.
 
 ## Verification
 
@@ -100,6 +108,7 @@ ESLint's existing findings are tracked per file/rule in `eslint-suppressions.jso
 
 Run checks proportional to the change:
 
+- Native workspace: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`; see `DEVELOPMENT.md` for PDFium and isolated library setup.
 - TypeScript or React: `bunx tsc --noEmit`, relevant `bun test` coverage, `bun run build:frontend`.
 - Rust or native commands: Cargo tests, formatting, Clippy, plus the frontend checks because bindings may change.
 - Desktop workflows: `bun run dev` or `bun run build -- --no-bundle` when practical.

@@ -6,9 +6,15 @@
   <img src="assets/preview.png" alt="Cinnabar reader and annotation workspace" width="100%" />
 </p>
 
-Cinnabar is a desktop PDF reader made for focused reading, study, and review. It keeps your documents organized and gives you practical tools to work with their content without cluttering the reading experience.
+Cinnabar is a desktop PDF reader made for focused reading, study, and review. The existing Tauri application remains available while a native Rust/GPUI desktop port is in progress.
 
-## What it provides
+## Native transition
+
+The native workspace can open PDFs, show and reopen library documents, and restore reading progress. It is not yet a replacement for the Tauri application: highlights are temporary, and notebook editing, annotation persistence, PDF export, and settings have not been ported. The assistant is under development; live provider operation has not been verified as part of this transition.
+
+The native library uses the existing desktop library database, but browser localStorage and IndexedDB data are not automatically migrated. See [DEVELOPMENT.md](DEVELOPMENT.md#native-gpui-workspace) for setup and limitations.
+
+## Existing Tauri application
 
 - **Organize** — Find files, save favorites, and reopen recent reads.
 - **Read your way** — Change the layout, zoom, colors, and brightness.
