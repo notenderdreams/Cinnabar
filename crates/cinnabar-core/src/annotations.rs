@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -223,18 +223,34 @@ impl AnnotationDocument {
             .0
             .lock()
             .map_err(|_| anyhow::anyhow!("Annotation lock was poisoned"))?;
-        let mut next = state.record.clone();
+        let key = state.key.clone();
+        let transaction = state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored: Option<String> = transaction
+            .query_row(
+                "SELECT record_json FROM document_annotations WHERE document_key = ?1",
+                [&key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut next = stored
+            .map(|json| parse_record(&json))
+            .transpose()?
+            .unwrap_or_default();
+        let previous_timestamp = next.updated_at;
         change(&mut next)?;
-        next.updated_at = now_ms().max(state.record.updated_at.saturating_add(1));
+        next.updated_at = now_ms().max(previous_timestamp.saturating_add(1));
         let serialized = serde_json::to_string(&next)?;
         if serialized.len() > MAX_JSON_BYTES {
             bail!("Annotation data exceeds the 64 MiB safety limit.");
         }
-        state.connection.execute(
+        transaction.execute(
             "INSERT INTO document_annotations (document_key, record_json) VALUES (?1, ?2)
              ON CONFLICT(document_key) DO UPDATE SET record_json = excluded.record_json",
-            params![state.key, serialized],
+            params![key, serialized],
         )?;
+        transaction.commit()?;
         state.record = next;
         Ok(())
     }
@@ -468,5 +484,23 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, 99);
+    }
+
+    #[test]
+    fn separate_sessions_merge_changes_without_losing_existing_annotations() {
+        let (directory, source, first) = fixture();
+        let second = AnnotationDocument::open(directory.path(), &source).unwrap();
+        first.add_highlight(highlight(1), 3).unwrap();
+        second.add_highlight(highlight(2), 3).unwrap();
+        let reopened = AnnotationDocument::open(directory.path(), &source).unwrap();
+        assert_eq!(reopened.count().unwrap(), 2);
+    }
+
+    #[test]
+    fn changed_sources_are_rejected_before_pdf_export() {
+        let (_directory, source, document) = fixture();
+        document.verify_source(&source).unwrap();
+        std::fs::write(&source, b"changed PDF").unwrap();
+        assert!(document.verify_source(&source).is_err());
     }
 }
