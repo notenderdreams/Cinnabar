@@ -1,5 +1,6 @@
 mod annotations;
 mod assistant;
+mod capture;
 pub(crate) mod controls;
 mod display;
 mod drawing;
@@ -375,7 +376,7 @@ impl Reader {
     }
 
     fn select_tool(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(index, 0..=4 | 9) {
+        if !matches!(index, 0..=5 | 9) {
             return;
         }
         self.pan_drag = None;
@@ -413,7 +414,7 @@ impl Reader {
         }
         let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
         let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
-        self.live_selection = if self.dock_selection.index == 3 {
+        self.live_selection = if matches!(self.dock_selection.index, 3 | 5) {
             annotations::area_preview_bounds(start, end, bounds.size)
                 .into_iter()
                 .collect()
@@ -437,6 +438,17 @@ impl Reader {
         };
         if self.eraser_drag.is_some() {
             self.finish_erasing(page, bounds, position, cx);
+            return;
+        }
+        if self.dock_selection.index == 5 {
+            let region =
+                annotations::area_bounds(start, Self::page_point(bounds, position), bounds.size);
+            self.cancel_annotation_drag();
+            if let Some(region) = region {
+                self.copy_snip(page, region, cx);
+                self.select_tool(0, window, cx);
+            }
+            cx.notify();
             return;
         }
         if let Some(mut stroke) = self.live_stroke.take() {
@@ -808,6 +820,19 @@ impl Reader {
             .filter(|preview| preview.page == page)
             .into_iter()
             .collect();
+        if self.dock_selection.index == 5
+            && self
+                .drag_start
+                .is_some_and(|(drag_page, _)| drag_page == page)
+        {
+            area_previews.extend(self.live_selection.iter().map(|&rect| {
+                annotations::AreaPreview {
+                    page,
+                    rect,
+                    color: 0x3b82f620,
+                }
+            }));
+        }
         if self
             .drag_start
             .is_some_and(|(drag_page, _)| drag_page == page)
@@ -925,10 +950,12 @@ impl Reader {
                                         cx.stop_propagation();
                                         return;
                                     }
-                                    if this.highlight_color.is_none() {
+                                    if this.highlight_color.is_none()
+                                        && this.dock_selection.index != 5
+                                    {
                                         return;
                                     }
-                                    if this.file_task.is_some() {
+                                    if this.file_task.is_some() && this.dock_selection.index != 5 {
                                         return;
                                     }
                                     let start = Self::page_point(bounds, event.position);
@@ -948,9 +975,10 @@ impl Reader {
                     )
                     .when(
                         image.is_some()
-                            && (self.highlight_color.is_some() || self.dock_selection.index == 9),
+                            && (self.highlight_color.is_some()
+                                || matches!(self.dock_selection.index, 5 | 9)),
                         |el| {
-                            el.cursor(if matches!(self.dock_selection.index, 2..=4 | 9) {
+                            el.cursor(if matches!(self.dock_selection.index, 2..=5 | 9) {
                                 CursorStyle::Crosshair
                             } else {
                                 CursorStyle::IBeam

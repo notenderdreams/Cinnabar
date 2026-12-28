@@ -521,7 +521,7 @@ impl Strip {
                         let selected = selection.index == index;
                         let available = match self {
                             Self::Panel | Self::Layout => index == 0,
-                            Self::Tools { .. } => matches!(index, 0..=4 | 9),
+                            Self::Tools { .. } => matches!(index, 0..=5 | 9),
                         };
                         let color = if selected && tools {
                             ON_ACCENT

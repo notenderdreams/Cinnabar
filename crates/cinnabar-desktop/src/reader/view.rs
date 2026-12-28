@@ -1,6 +1,5 @@
 use super::controls::*;
 use super::*;
-use std::io::Cursor;
 
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(300);
 
@@ -36,40 +35,6 @@ impl SidebarMotion {
             window.request_animation_frame();
         }
         position
-    }
-}
-
-impl Reader {
-    fn copy_page_image(&mut self, cx: &mut Context<Self>) {
-        let path = self.path.clone();
-        let page = self.page;
-        self.copy_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let frame = Document::render_file(&path, page, 1600)?;
-                    let mut pixels = frame.into_buffer();
-                    for pixel in pixels.pixels_mut() {
-                        pixel.0.swap(0, 2);
-                    }
-                    let mut output = Cursor::new(Vec::new());
-                    image::DynamicImage::ImageRgba8(pixels)
-                        .write_to(&mut output, image::ImageFormat::Png)
-                        .map_err(|error| error.to_string())?;
-                    Ok::<_, String>(output.into_inner())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.copy_task = None;
-                match result {
-                    Ok(bytes) => cx.write_to_clipboard(ClipboardItem::new_image(
-                        &Image::from_bytes(ImageFormat::Png, bytes),
-                    )),
-                    Err(error) => this.error = Some(format!("Could not copy page image: {error}")),
-                }
-                cx.notify();
-            });
-        }));
     }
 }
 
@@ -402,7 +367,7 @@ impl Render for Reader {
                         ("Freehand", "Freehand"),
                         ("Area Box", "Square"),
                         ("Pen", "PenNib"),
-                        ("Snip to AI", "Crop"),
+                        ("Snip", "Crop"),
                         ("Explain Region", "ScanSparkle"),
                         ("Plain Text", "TextT"),
                         ("Sticky Note", "StickyNote"),
@@ -431,6 +396,7 @@ impl Render for Reader {
                         "h" => Some(2),
                         "r" => Some(3),
                         "p" => Some(4),
+                        "c" => Some(5),
                         "e" => Some(9),
                         _ => None,
                     };
