@@ -1,3 +1,4 @@
+mod annotations;
 mod assistant;
 pub(crate) mod controls;
 mod view;
@@ -41,6 +42,9 @@ struct PageRender {
 }
 
 pub(crate) struct Reader {
+    annotations: Option<cinnabar_core::annotations::AnnotationDocument>,
+    annotation_task: Option<Task<()>>,
+    file_task: Option<Task<()>>,
     ai_input: Entity<InputState>,
     ai_messages: Vec<assistant::ChatMessage>,
     ai_error: Option<String>,
@@ -203,6 +207,9 @@ impl Reader {
             });
         });
         Self {
+            annotations: None,
+            annotation_task: None,
+            file_task: None,
             ai_input,
             ai_messages: Vec::new(),
             ai_error: None,
@@ -246,8 +253,8 @@ impl Reader {
         (u32::from(Rgba::from(color)) & 0xffffff00) | 0xc0
     }
 
-    pub(crate) fn has_unsaved_highlights(&self) -> bool {
-        !self.highlights.is_empty()
+    pub(crate) fn has_pending_writes(&self) -> bool {
+        self.annotation_task.is_some() || self.file_task.is_some()
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
@@ -330,10 +337,7 @@ impl Reader {
         self.drag_start = None;
         let selection = std::mem::take(&mut self.live_selection);
         if let Some(color) = self.highlight_color.filter(|_| !selection.is_empty()) {
-            self.highlights
-                .entry(page)
-                .or_default()
-                .push((selection, color));
+            self.save_highlight(page, selection, color, cx);
         }
         cx.notify();
     }

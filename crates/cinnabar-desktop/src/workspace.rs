@@ -65,23 +65,9 @@ impl Workspace {
                 cx.notify();
                 return;
             }
-            if reader.read(cx).has_unsaved_highlights() {
-                let answer = window.prompt(
-                    PromptLevel::Warning,
-                    "Discard temporary highlights?",
-                    Some("Native highlight saving is not available yet. Opening another PDF will discard this document's highlights."),
-                    &["Cancel", "Discard Highlights"],
-                    cx,
-                );
-                self.dialog = Some(cx.spawn_in(window, async move |this, cx| {
-                    let answer = answer.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.dialog = None;
-                        if answer == Ok(1) {
-                            this.load(path, window, cx);
-                        }
-                    });
-                }));
+            if reader.read(cx).has_pending_writes() {
+                self.error = Some("Wait for the current annotation or export operation to finish before opening another PDF.".into());
+                cx.notify();
                 return;
             }
         }
@@ -89,26 +75,36 @@ impl Workspace {
     }
 
     fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(library) = self.library.clone() else {
-            self.install_reader(path, None, window, cx);
-            return;
-        };
+        let library = self.library.clone();
         let import_path = path.clone();
         let work = cx.background_executor().spawn(async move {
-            let document = library
-                .import_file(&import_path)
-                .map_err(|error| error.to_string())?;
-            let snapshot = library.snapshot().map_err(|error| error.to_string())?;
-            Ok::<_, String>((library, document, snapshot.documents))
+            let saved = if let Some(library) = library {
+                let document = library
+                    .import_file(&import_path)
+                    .map_err(|error| error.to_string())?;
+                let snapshot = library.snapshot().map_err(|error| error.to_string())?;
+                Some((library, document, snapshot.documents))
+            } else {
+                None
+            };
+            let annotations = cinnabar_core::annotations::AnnotationDocument::open(
+                &crate::library::directory()?,
+                &import_path,
+            )
+            .map_err(|error| error.to_string())?;
+            Ok::<_, String>((saved, annotations))
         });
         self.library_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.library_task = None;
                 match result {
-                    Ok((library, document, documents)) => {
-                        this.documents = Arc::new(documents);
-                        this.install_reader(path, Some((library, document)), window, cx);
+                    Ok((saved, annotations)) => {
+                        let saved = saved.map(|(library, document, documents)| {
+                            this.documents = Arc::new(documents);
+                            (library, document)
+                        });
+                        this.install_reader(path, saved, annotations, window, cx);
                     }
                     Err(error) => this.error = Some(error),
                 }
@@ -122,12 +118,14 @@ impl Workspace {
         &mut self,
         path: PathBuf,
         saved: Option<(LibraryState, LibraryDocument)>,
+        annotations: cinnabar_core::annotations::AnnotationDocument,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match Document::open(&path) {
             Ok(document) => {
                 let next = cx.new(|cx| Reader::new(path, document, window, cx));
+                next.update(cx, |reader, cx| reader.attach_annotations(annotations, cx));
                 if let Some((library, document)) = saved {
                     next.update(cx, |reader, cx| {
                         reader.resume(library, &document, window, cx)

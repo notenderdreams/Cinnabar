@@ -35,12 +35,16 @@ impl ReadingSession {
 }
 
 pub fn open() -> Result<LibraryState, String> {
-    let directory = data_directory(
-        std::env::var_os("CINNABAR_DATA_DIR").map(PathBuf::from),
-        dirs::data_dir(),
-    )?;
+    let directory = directory()?;
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     LibraryState::open(&directory.join("library.sqlite3")).map_err(|error| error.to_string())
+}
+
+pub fn directory() -> Result<PathBuf, String> {
+    data_directory(
+        std::env::var_os("CINNABAR_DATA_DIR").map(PathBuf::from),
+        dirs::data_dir(),
+    )
 }
 
 fn data_directory(
