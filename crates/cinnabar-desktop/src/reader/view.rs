@@ -158,40 +158,45 @@ impl Render for Reader {
                     .gap(px(4.))
                     .child(
                         div()
-                            .relative()
-                            .h(px(20.))
                             .flex()
                             .items_center()
+                            .gap(px(2.))
                             .text_size(px(11.))
                             .line_height(px(16.))
-                            .text_color(rgb(ui.bright))
-                            .when(editing_page, |el| {
-                                let digits = self.page_input.read(cx).value().len().clamp(1, 8);
-                                el.w(px(14. + 7. * digits as f32))
-                            })
-                            .when(!editing_page, |el| el.pl(px(5.)).child(page_label))
                             .child(
-                                div().absolute().inset_0().child(
-                                    Input::new(&self.page_input)
-                                        .xsmall()
-                                        .appearance(false)
-                                        .px(px(2.))
-                                        .text_size(px(11.))
-                                        .line_height(px(16.))
-                                        .when(!editing_page, |el| el.opacity(0.)),
-                                ),
+                                div()
+                                    .relative()
+                                    .h(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .text_color(rgb(ui.bright))
+                                    .when(editing_page, |el| {
+                                        let digits =
+                                            self.page_input.read(cx).value().len().clamp(1, 8);
+                                        el.w(px(14. + 7. * digits as f32))
+                                    })
+                                    .when(!editing_page, |el| el.pl(px(5.)).child(page_label))
+                                    .child(
+                                        div().absolute().inset_0().child(
+                                            Input::new(&self.page_input)
+                                                .xsmall()
+                                                .appearance(false)
+                                                .px(px(2.))
+                                                .text_size(px(11.))
+                                                .line_height(px(16.))
+                                                .when(!editing_page, |el| el.opacity(0.)),
+                                        ),
+                                    ),
+                            )
+                            .child(div().text_color(rgb(ui.dim)).child("/"))
+                            .child(
+                                div()
+                                    .pr(px(4.))
+                                    .text_color(rgb(ui.dim))
+                                    .child(total_pages.to_string()),
                             ),
-                    )
-                    .child(
-                        div()
-                            .h(px(20.))
-                            .flex()
-                            .items_center()
-                            .pr(px(4.))
-                            .text_size(px(11.))
-                            .line_height(px(16.))
-                            .text_color(rgb(ui.dim))
-                            .child(format!("/ {total_pages}")),
                     )
                     .child(ui.divider())
                     .child(
