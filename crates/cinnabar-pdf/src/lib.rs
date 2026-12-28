@@ -6,7 +6,9 @@
 
 use image::{Frame, RgbaImage};
 mod export;
-pub use export::{PageHighlight, export_highlights};
+pub use export::{PageHighlight, export_annotations, export_highlights};
+mod drawing;
+pub use drawing::{PageStroke, composite_strokes};
 mod filter;
 pub use filter::{ReadingFilter, ReadingTheme, apply_reading_filter};
 

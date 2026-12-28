@@ -128,9 +128,10 @@ impl Reader {
                                     annotations
                                         .verify_source(&source)
                                         .map_err(|error| error.to_string())?;
-                                    let highlights = annotations
-                                        .export_highlights(page_count)
-                                        .map_err(|error| error.to_string())?
+                                    let (highlights, strokes) = annotations
+                                        .export_annotations(page_count)
+                                        .map_err(|error| error.to_string())?;
+                                    let highlights = highlights
                                         .into_iter()
                                         .map(|highlight| pdf::PageHighlight {
                                             page: highlight.page,
@@ -147,7 +148,11 @@ impl Reader {
                                             color: highlight.color,
                                         })
                                         .collect::<Vec<_>>();
-                                    pdf::export_highlights(&source, &path, &highlights)
+                                    let strokes = strokes
+                                        .iter()
+                                        .map(super::drawing::page_stroke)
+                                        .collect::<Vec<_>>();
+                                    pdf::export_annotations(&source, &path, &highlights, &strokes)
                                 }
                             }
                         })

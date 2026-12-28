@@ -48,6 +48,63 @@ pub struct TextHighlight {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NormalizedPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StrokeKind {
+    Pen,
+    Highlighter,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawingStroke {
+    pub page: u32,
+    pub points: Vec<NormalizedPoint>,
+    pub color: u32,
+    pub stroke_width: f32,
+    pub kind: StrokeKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum NativeAnnotation {
+    Highlight(TextHighlight),
+    Stroke(DrawingStroke),
+}
+
+impl NativeAnnotation {
+    pub fn page(&self) -> u32 {
+        match self {
+            Self::Highlight(highlight) => highlight.page,
+            Self::Stroke(stroke) => stroke.page,
+        }
+    }
+}
+
+impl DrawingStroke {
+    fn validate(&self) -> Result<()> {
+        if self.page == 0
+            || self.points.is_empty()
+            || self.points.len() > 65_536
+            || !self.stroke_width.is_finite()
+            || !(0. ..=200.).contains(&self.stroke_width)
+            || self.stroke_width == 0.
+            || self.points.iter().any(|point| {
+                !point.x.is_finite()
+                    || !point.y.is_finite()
+                    || !(0. ..=1.).contains(&point.x)
+                    || !(0. ..=1.).contains(&point.y)
+            })
+        {
+            bail!("Drawing strokes need bounded page coordinates, points, and a positive width up to 200pt.");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
@@ -150,6 +207,108 @@ impl AnnotationDocument {
             bail!("This document contains annotations the native PDF exporter cannot yet render. Export annotation JSON instead to preserve them.");
         }
         Ok(highlights)
+    }
+
+    pub fn strokes(&self, page_count: u32) -> Result<Vec<DrawingStroke>> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Annotation lock was poisoned"))?;
+        state
+            .record
+            .annotations
+            .iter()
+            .map(decode_stroke)
+            .filter_map(|result| match result {
+                Ok(Some(stroke)) if stroke.page <= page_count => Some(Ok(stroke)),
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            })
+            .collect()
+    }
+
+    pub fn rendered_annotations(&self, page_count: u32) -> Result<Vec<(String, NativeAnnotation)>> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Annotation lock was poisoned"))?;
+        state
+            .record
+            .annotations
+            .iter()
+            .filter_map(|record| {
+                let decoded = match decode_native(record) {
+                    Ok(Some(annotation)) if annotation.page() <= page_count => annotation,
+                    Ok(_) => return None,
+                    Err(error) => return Some(Err(error)),
+                };
+                Some(Ok((
+                    record["id"].as_str().unwrap_or_default().to_owned(),
+                    decoded,
+                )))
+            })
+            .collect()
+    }
+
+    pub fn remove_annotations(&self, ids: &[String]) -> Result<usize> {
+        let ids: HashSet<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !id.is_empty())
+            .collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut removed = 0;
+        self.modify(|record| {
+            let mut kept = Vec::with_capacity(record.annotations.len());
+            for annotation in record.annotations.drain(..) {
+                if annotation["id"].as_str().is_some_and(|id| ids.contains(id))
+                    && decode_native(&annotation)?.is_some()
+                {
+                    removed += 1;
+                } else {
+                    kept.push(annotation);
+                }
+            }
+            record.annotations = kept;
+            Ok(())
+        })?;
+        Ok(removed)
+    }
+
+    pub fn export_annotations(
+        &self,
+        page_count: u32,
+    ) -> Result<(Vec<TextHighlight>, Vec<DrawingStroke>)> {
+        let highlights = self.highlights(page_count)?;
+        let strokes = self.strokes(page_count)?;
+        if highlights.len() + strokes.len() != self.count()? {
+            bail!("This document contains annotations the native PDF exporter cannot yet render. Export annotation JSON instead to preserve them.");
+        }
+        Ok((highlights, strokes))
+    }
+
+    pub fn add_stroke(&self, stroke: DrawingStroke, page_count: u32) -> Result<()> {
+        stroke.validate()?;
+        if stroke.page > page_count {
+            bail!("The drawing does not belong to a valid PDF page.");
+        }
+        let [r, g, b, alpha] = stroke.color.to_be_bytes();
+        let annotation = json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "type": match stroke.kind { StrokeKind::Pen => "pen", StrokeKind::Highlighter => "highlight-pen" },
+            "pageNumber": stroke.page,
+            "points": stroke.points,
+            "color": format!("#{r:02x}{g:02x}{b:02x}"),
+            "strokeWidth": stroke.stroke_width,
+            "opacity": f64::from(alpha) / 255.,
+            "createdAt": now_ms(),
+        });
+        self.modify(|record| {
+            record.annotations.push(annotation);
+            Ok(())
+        })
     }
 
     pub fn count(&self) -> Result<usize> {
@@ -319,6 +478,7 @@ fn parse_record(input: &str) -> Result<Record> {
             bail!("Every annotation needs a type and a positive integer pageNumber.");
         }
         decode_highlight(annotation)?;
+        decode_stroke(annotation)?;
     }
     Ok(record)
 }
@@ -370,6 +530,45 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+fn decode_stroke(annotation: &Value) -> Result<Option<DrawingStroke>> {
+    let kind = match annotation["type"].as_str() {
+        Some("pen") => StrokeKind::Pen,
+        Some("highlight-pen") => StrokeKind::Highlighter,
+        _ => return Ok(None),
+    };
+    let color = annotation["color"]
+        .as_str()
+        .and_then(|color| color.strip_prefix('#'))
+        .filter(|color| color.len() == 6)
+        .and_then(|color| u32::from_str_radix(color, 16).ok())
+        .context("Drawing colors must use #RRGGBB")?;
+    let opacity = annotation["opacity"]
+        .as_f64()
+        .unwrap_or(if kind == StrokeKind::Pen { 1. } else { 0.45 });
+    if !opacity.is_finite() || !(0. ..=1.).contains(&opacity) {
+        bail!("Drawing opacity must be between zero and one.");
+    }
+    let stroke = DrawingStroke {
+        page: annotation["pageNumber"]
+            .as_u64()
+            .context("Missing drawing page")? as u32,
+        points: serde_json::from_value(annotation["points"].clone())
+            .context("Invalid drawing points")?,
+        color: (color << 8) | (opacity * 255.).round() as u32,
+        stroke_width: annotation["strokeWidth"].as_f64().unwrap_or(3.) as f32,
+        kind,
+    };
+    stroke.validate()?;
+    Ok(Some(stroke))
+}
+
+fn decode_native(annotation: &Value) -> Result<Option<NativeAnnotation>> {
+    if let Some(highlight) = decode_highlight(annotation)? {
+        return Ok(Some(NativeAnnotation::Highlight(highlight)));
+    }
+    Ok(decode_stroke(annotation)?.map(NativeAnnotation::Stroke))
+}
+
 fn source_key(source: &Path) -> Result<String> {
     let source = source.canonicalize().context("Could not locate the PDF")?;
     let mut file = File::open(&source).context("Could not fingerprint the PDF")?;
@@ -390,6 +589,148 @@ fn source_key(source: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erasing_by_id_persists_without_losing_other_pages_or_unsupported_records() {
+        let (directory, source, document) = fixture();
+        document.add_highlight(highlight(1), 3).unwrap();
+        document
+            .add_area_highlight(3, highlight(3).rects[0], 0xffda42c0, 3)
+            .unwrap();
+        document.add_stroke(stroke(StrokeKind::Pen), 3).unwrap();
+        document
+            .add_stroke(stroke(StrokeKind::Highlighter), 3)
+            .unwrap();
+        document.import_json(r#"{"annotations":[{"id":"keep-note","type":"text-note","pageNumber":1,"text":"Keep","custom":true}],"futureMetadata":"keep"}"#, 3).unwrap();
+        let records = document.rendered_annotations(3).unwrap();
+        assert_eq!(records.len(), 4);
+        let ids: Vec<_> = records
+            .iter()
+            .filter(|(_, annotation)| annotation.page() != 3)
+            .map(|(id, _)| id.clone())
+            .chain(["keep-note".into(), "unknown".into()])
+            .collect();
+        assert_eq!(document.remove_annotations(&ids).unwrap(), 3);
+        drop(document);
+        let document = AnnotationDocument::open(directory.path(), &source).unwrap();
+        assert_eq!(document.count().unwrap(), 2);
+        assert_eq!(document.highlights(3).unwrap()[0].page, 3);
+        assert!(document.strokes(3).unwrap().is_empty());
+        let output: Value = serde_json::from_str(&document.export_json().unwrap()).unwrap();
+        assert_eq!(output["futureMetadata"], "keep");
+        assert_eq!(output["annotations"][1]["id"], "keep-note");
+        assert_eq!(output["annotations"][1]["custom"], true);
+    }
+
+    #[test]
+    fn failed_eraser_write_preserves_visible_annotations_and_serialized_state() {
+        let (_directory, _source, document) = fixture();
+        document.add_stroke(stroke(StrokeKind::Pen), 3).unwrap();
+        let id = document.rendered_annotations(3).unwrap()[0].0.clone();
+        let original = document.export_json().unwrap();
+        document
+            .0
+            .lock()
+            .unwrap()
+            .connection
+            .pragma_update(None, "query_only", true)
+            .unwrap();
+        assert!(document.remove_annotations(&[id]).is_err());
+        assert_eq!(document.export_json().unwrap(), original);
+        assert_eq!(document.strokes(3).unwrap().len(), 1);
+        assert_eq!(document.remove_annotations(&[]).unwrap(), 0);
+    }
+
+    fn stroke(kind: StrokeKind) -> DrawingStroke {
+        DrawingStroke {
+            page: 2,
+            points: vec![
+                NormalizedPoint { x: 0.1, y: 0.2 },
+                NormalizedPoint { x: 0.8, y: 0.7 },
+            ],
+            color: if kind == StrokeKind::Pen {
+                0x123456ff
+            } else {
+                0xffda4273
+            },
+            stroke_width: if kind == StrokeKind::Pen { 3. } else { 7.5 },
+            kind,
+        }
+    }
+
+    #[test]
+    fn drawing_strokes_persist_in_react_format_and_transfer_without_losing_other_records() {
+        let (directory, source, document) = fixture();
+        document.add_highlight(highlight(1), 3).unwrap();
+        for kind in [StrokeKind::Highlighter, StrokeKind::Pen] {
+            document.add_stroke(stroke(kind), 3).unwrap();
+        }
+        drop(document);
+        let document = AnnotationDocument::open(directory.path(), &source).unwrap();
+        let strokes = document.strokes(3).unwrap();
+        assert_eq!(
+            strokes,
+            vec![stroke(StrokeKind::Highlighter), stroke(StrokeKind::Pen)]
+        );
+        let output = document.export_json().unwrap();
+        let json: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(json["annotations"][1]["type"], "highlight-pen");
+        assert_eq!(json["annotations"][1]["strokeWidth"], 7.5);
+        assert_eq!(json["annotations"][2]["type"], "pen");
+        let (_directory, _source, other) = fixture();
+        other.import_json(&output, 3).unwrap();
+        assert_eq!(other.strokes(3).unwrap(), strokes);
+        assert_eq!(other.export_annotations(3).unwrap().0.len(), 1);
+        assert!(other.export_highlights(3).is_err());
+        other
+            .import_json(
+                r#"{"annotations":[{"type":"text-note","pageNumber":1,"text":"Keep"}]}"#,
+                3,
+            )
+            .unwrap();
+        assert!(other.export_annotations(3).is_err());
+        assert_eq!(other.count().unwrap(), 4);
+    }
+
+    #[test]
+    fn malformed_drawing_writes_and_imports_are_atomic() {
+        let (_directory, _source, document) = fixture();
+        let original = document.export_json().unwrap();
+        for invalid in [
+            DrawingStroke {
+                page: 0,
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                page: 4,
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                stroke_width: f32::NAN,
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                stroke_width: 0.,
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                points: vec![],
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                points: vec![NormalizedPoint { x: 2., y: 0. }],
+                ..stroke(StrokeKind::Pen)
+            },
+            DrawingStroke {
+                points: vec![NormalizedPoint { x: 0., y: 0. }; 65_537],
+                ..stroke(StrokeKind::Pen)
+            },
+        ] {
+            assert!(document.add_stroke(invalid, 3).is_err());
+        }
+        assert!(document.import_json(r##"[{"type":"pen","pageNumber":1,"color":"#ffffff","strokeWidth":-1,"points":[{"x":0.1,"y":0.2}]}]"##, 3).is_err());
+        assert_eq!(document.export_json().unwrap(), original);
+    }
 
     fn fixture() -> (tempfile::TempDir, std::path::PathBuf, AnnotationDocument) {
         let directory = tempfile::tempdir().unwrap();

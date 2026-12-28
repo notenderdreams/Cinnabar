@@ -1,4 +1,4 @@
-use crate::SelectionBounds;
+use crate::{PageStroke, SelectionBounds};
 use anyhow::{Context, Result, bail};
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, dictionary};
 use std::{
@@ -17,10 +17,24 @@ pub fn export_highlights(
     destination: &Path,
     highlights: &[PageHighlight],
 ) -> Result<(), String> {
-    save(source, destination, highlights).map_err(|error| format!("{error:#}"))
+    export_annotations(source, destination, highlights, &[])
 }
 
-fn save(source: &Path, destination: &Path, highlights: &[PageHighlight]) -> Result<()> {
+pub fn export_annotations(
+    source: &Path,
+    destination: &Path,
+    highlights: &[PageHighlight],
+    strokes: &[PageStroke],
+) -> Result<(), String> {
+    save(source, destination, highlights, strokes).map_err(|error| format!("{error:#}"))
+}
+
+fn save(
+    source: &Path,
+    destination: &Path,
+    highlights: &[PageHighlight],
+    strokes: &[PageStroke],
+) -> Result<()> {
     let source = source
         .canonicalize()
         .context("Could not locate the source PDF")?;
@@ -42,7 +56,7 @@ fn save(source: &Path, destination: &Path, highlights: &[PageHighlight]) -> Resu
         bail!("Exporting signed PDFs is not supported; the original signature is preserved.");
     }
     let pages = previous.get_pages();
-    let mut grouped = BTreeMap::<u32, Vec<&PageHighlight>>::new();
+    let mut grouped = BTreeMap::<u32, (Vec<&PageHighlight>, Vec<&PageStroke>)>::new();
     for highlight in highlights {
         if !pages.contains_key(&highlight.page) || highlight.rects.is_empty() {
             bail!("A highlight refers to an invalid page or has no rectangles.");
@@ -61,10 +75,16 @@ fn save(source: &Path, destination: &Path, highlights: &[PageHighlight]) -> Resu
                 bail!("Highlight rectangles must be finite and within the page.");
             }
         }
-        grouped.entry(highlight.page).or_default().push(highlight);
+        grouped.entry(highlight.page).or_default().0.push(highlight);
     }
-    for (page, highlights) in grouped {
-        append_page(&mut incremental, pages[&page], &highlights)?;
+    for stroke in strokes {
+        if !stroke.valid() || !pages.contains_key(&stroke.page) {
+            bail!("A drawing stroke has invalid page coordinates, points, or width.");
+        }
+        grouped.entry(stroke.page).or_default().1.push(stroke);
+    }
+    for (page, (highlights, strokes)) in grouped {
+        append_page(&mut incremental, pages[&page], &highlights, &strokes)?;
     }
     let parent = destination
         .parent()
@@ -128,6 +148,7 @@ fn append_page(
     incremental: &mut IncrementalDocument,
     page: ObjectId,
     highlights: &[&PageHighlight],
+    strokes: &[&PageStroke],
 ) -> Result<()> {
     let document = incremental.get_prev_documents();
     let media =
@@ -206,6 +227,43 @@ fn append_page(
             content.push_str("h f\n");
         }
         content.push_str("Q\n");
+    }
+    for (index, stroke) in strokes
+        .iter()
+        .filter(|stroke| stroke.highlighter)
+        .chain(strokes.iter().filter(|stroke| !stroke.highlighter))
+        .enumerate()
+    {
+        let mut name = format!("CinnabarDrawing{}_{}", page.0, index);
+        while graphics.has(name.as_bytes()) {
+            name.push('_');
+        }
+        let [r, g, b, alpha] = stroke.color.to_be_bytes();
+        graphics.set(
+            name.as_bytes(),
+            dictionary! {
+                "Type" => "ExtGState",
+                "BM" => if stroke.highlighter { "Multiply" } else { "Normal" },
+                "ca" => f32::from(alpha) / 255.,
+                "CA" => f32::from(alpha) / 255.,
+            },
+        );
+        content.push_str(&format!(
+            "q /{name} gs {} {} {} RG {} w 1 J 1 j\n",
+            f32::from(r) / 255.,
+            f32::from(g) / 255.,
+            f32::from(b) / 255.,
+            stroke.stroke_width,
+        ));
+        for (index, &(u, v)) in stroke.points.iter().enumerate() {
+            let (x, y) = point(crop, rotation, u, v);
+            content.push_str(&format!("{x} {y} {}\n", if index == 0 { "m" } else { "l" }));
+        }
+        if stroke.points.len() == 1 {
+            let (x, y) = point(crop, rotation, stroke.points[0].0, stroke.points[0].1);
+            content.push_str(&format!("{x} {y} l\n"));
+        }
+        content.push_str("S Q\n");
     }
     resources.set("ExtGState", graphics);
     let prefix = incremental

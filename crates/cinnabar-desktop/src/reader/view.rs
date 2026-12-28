@@ -341,6 +341,7 @@ impl Render for Reader {
 
         let viewport = div()
             .id("reader-viewport")
+            .debug_selector(|| "reader-viewport".to_owned())
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -427,7 +428,10 @@ impl Render for Reader {
                     let tool = match event.keystroke.key.as_str() {
                         "v" | "escape" => Some(0),
                         "l" => Some(1),
+                        "h" => Some(2),
                         "r" => Some(3),
+                        "p" => Some(4),
+                        "e" => Some(9),
                         _ => None,
                     };
                     if let Some(tool) = tool {

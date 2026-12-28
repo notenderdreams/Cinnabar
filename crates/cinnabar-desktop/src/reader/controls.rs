@@ -257,6 +257,7 @@ impl Render for Tip {
 fn square(label: &'static str, size: f32) -> Stateful<Div> {
     div()
         .id(label)
+        .debug_selector(|| label.to_owned())
         .group(label)
         .size(px(size))
         .flex_none()
@@ -481,6 +482,16 @@ impl Strip {
         };
         let strip = if tools {
             div()
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.pan_drag = None;
+                        this.pan_space_held = false;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
                 .flex()
                 .items_center()
                 .gap(px(gap))
@@ -510,7 +521,7 @@ impl Strip {
                         let selected = selection.index == index;
                         let available = match self {
                             Self::Panel | Self::Layout => index == 0,
-                            Self::Tools { .. } => matches!(index, 0 | 1 | 3),
+                            Self::Tools { .. } => matches!(index, 0..=4 | 9),
                         };
                         let color = if selected && tools {
                             ON_ACCENT

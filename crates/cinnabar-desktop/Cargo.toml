@@ -12,9 +12,13 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = "=0.5.1"
 gpui-component-assets = "=0.5.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+lyon = "1"
 tokio = { version = "1", features = ["rt", "time"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }

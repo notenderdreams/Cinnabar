@@ -2,7 +2,11 @@ mod annotations;
 mod assistant;
 pub(crate) mod controls;
 mod display;
+mod drawing;
+mod eraser;
 mod files;
+#[cfg(test)]
+mod input_tests;
 mod view;
 
 use crate::*;
@@ -16,7 +20,7 @@ use gpui_component::{
 use pdf::{Document, SelectionBounds};
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -34,6 +38,7 @@ type Highlight = (Vec<SelectionBounds>, u32);
 
 struct CompositedPage {
     highlights: Vec<Highlight>,
+    strokes: Vec<pdf::PageStroke>,
     image: Arc<RenderImage>,
 }
 
@@ -100,6 +105,13 @@ pub(crate) struct Reader {
     drag_start: Option<(usize, (f32, f32))>,
     live_selection: Vec<SelectionBounds>,
     pending_area: Option<annotations::AreaPreview>,
+    live_stroke: Option<cinnabar_core::annotations::DrawingStroke>,
+    pending_strokes: VecDeque<cinnabar_core::annotations::DrawingStroke>,
+    strokes: HashMap<usize, Vec<pdf::PageStroke>>,
+    rendered_annotations:
+        HashMap<usize, Vec<(String, cinnabar_core::annotations::NativeAnnotation)>>,
+    eraser_drag: Option<eraser::EraserDrag>,
+    pending_erase: HashSet<String>,
     highlights: HashMap<usize, Vec<Highlight>>,
     _subscription: Subscription,
     _color_subscription: Subscription,
@@ -209,7 +221,7 @@ impl Reader {
                 if let Some(color) = color {
                     this.preferred_highlight = Self::custom_highlight(*color);
                 }
-                let color = if matches!(this.dock_selection.index, 1 | 3) {
+                let color = if matches!(this.dock_selection.index, 1..=4) {
                     color.map(Self::custom_highlight)
                 } else {
                     None
@@ -289,8 +301,7 @@ impl Reader {
                 if !window.is_window_active() {
                     this.pan_drag = None;
                     this.pan_space_held = false;
-                    this.drag_start = None;
-                    this.live_selection.clear();
+                    this.cancel_annotation_drag();
                     cx.notify();
                 }
             }),
@@ -303,6 +314,12 @@ impl Reader {
             drag_start: None,
             live_selection: Vec::new(),
             pending_area: None,
+            live_stroke: None,
+            pending_strokes: VecDeque::new(),
+            strokes: HashMap::new(),
+            rendered_annotations: HashMap::new(),
+            eraser_drag: None,
+            pending_erase: HashSet::new(),
             highlights: HashMap::new(),
             _subscription: subscription,
             _color_subscription: color_subscription,
@@ -314,7 +331,11 @@ impl Reader {
     }
 
     pub(crate) fn has_pending_writes(&self) -> bool {
-        self.annotation_task.is_some() || self.file_task.is_some()
+        self.annotation_task.is_some()
+            || self.file_task.is_some()
+            || !self.pending_strokes.is_empty()
+            || !self.pending_erase.is_empty()
+            || self.eraser_drag.is_some()
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
@@ -349,17 +370,18 @@ impl Reader {
             self.preferred_highlight = color;
         }
         self.save_preferences(cx);
-        self.drag_start = None;
-        self.live_selection.clear();
+        self.cancel_annotation_drag();
         cx.notify();
     }
 
     fn select_tool(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(index, 0 | 1 | 3) {
+        if !matches!(index, 0..=4 | 9) {
             return;
         }
+        self.pan_drag = None;
+        self.pan_space_held = false;
         self.dock_selection.select(index);
-        let color = (index != 0).then_some(self.preferred_highlight);
+        let color = matches!(index, 1..=4).then_some(self.preferred_highlight);
         self.set_highlight_color(color, cx);
         self.focus.focus(window);
     }
@@ -380,7 +402,15 @@ impl Reader {
         let Some((_, start)) = self.drag_start.filter(|(drag_page, _)| *drag_page == page) else {
             return;
         };
+        if self.eraser_drag.is_some() {
+            self.erase_to(page, bounds, position);
+            return;
+        }
         let end = Self::page_point(bounds, position);
+        if let Some(stroke) = &mut self.live_stroke {
+            drawing::sample(stroke, end, bounds.size, false);
+            return;
+        }
         let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
         let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
         self.live_selection = if self.dock_selection.index == 3 {
@@ -405,6 +435,22 @@ impl Reader {
         let Some((_, start)) = self.drag_start.filter(|(drag_page, _)| *drag_page == page) else {
             return;
         };
+        if self.eraser_drag.is_some() {
+            self.finish_erasing(page, bounds, position, cx);
+            return;
+        }
+        if let Some(mut stroke) = self.live_stroke.take() {
+            drawing::sample(
+                &mut stroke,
+                Self::page_point(bounds, position),
+                bounds.size,
+                true,
+            );
+            self.cancel_annotation_drag();
+            self.save_stroke(stroke, cx);
+            cx.notify();
+            return;
+        }
         self.update_live_selection(page, bounds, position);
         if self.dock_selection.index == 3 {
             self.live_selection =
@@ -458,8 +504,7 @@ impl Reader {
             item_ix: page - 1,
             offset_in_item: px(0.),
         });
-        self.drag_start = None;
-        self.live_selection.clear();
+        self.cancel_annotation_drag();
         self.set_current_page(page, window, cx);
     }
 
@@ -474,6 +519,7 @@ impl Reader {
             }
             return;
         }
+        self.cancel_annotation_drag();
         let viewport = self.horizontal_scroll.bounds().size;
         let center_y = f32::from(viewport.height) * 0.5;
         let page_scale =
@@ -608,8 +654,7 @@ impl Reader {
             return;
         }
         self.focus.focus(window);
-        self.drag_start = None;
-        self.live_selection.clear();
+        self.cancel_annotation_drag();
         self.pan_drag = Some(PanDrag {
             button: event.button,
             position: event.position,
@@ -750,6 +795,14 @@ impl Reader {
             .clone()
             .unwrap_or_else(|| "Rendering page…".into());
         let mut overlays = self.highlights.get(&page).cloned().unwrap_or_default();
+        let strokes = self.strokes.get(&page).cloned().unwrap_or_default();
+        let stroke_previews: Vec<_> = self
+            .pending_strokes
+            .iter()
+            .chain(self.live_stroke.iter())
+            .filter(|stroke| stroke.page as usize == page)
+            .cloned()
+            .collect();
         let mut area_previews: Vec<_> = self
             .pending_area
             .filter(|preview| preview.page == page)
@@ -778,24 +831,25 @@ impl Reader {
         if render
             .composited
             .as_ref()
-            .is_some_and(|frame| frame.highlights != overlays)
+            .is_some_and(|frame| frame.highlights != overlays || frame.strokes != strokes)
             && let Some(old) = render.composited.take()
         {
             let _ = window.drop_image(old.image);
         }
-        if !overlays.is_empty()
+        if (!overlays.is_empty() || !strokes.is_empty())
             && render.composited.is_none()
             && let Some(base) = &render.image
             && let Some(bytes) = base.as_bytes(0)
         {
             let size = base.size(0);
-            let blend = if matches!(
+            let inverted = matches!(
                 self.reading_filter.theme,
                 pdf::ReadingTheme::Invert
                     | pdf::ReadingTheme::Oled
                     | pdf::ReadingTheme::Nord
                     | pdf::ReadingTheme::Matrix
-            ) {
+            );
+            let blend = if inverted {
                 pdf::screen_highlights
             } else {
                 pdf::multiply_highlights
@@ -806,8 +860,23 @@ impl Reader {
                 size.height.into(),
                 &overlays,
             )
+            .and_then(|frame| {
+                if strokes.is_empty() {
+                    Some(frame)
+                } else {
+                    pdf::composite_strokes(
+                        frame.into_buffer().into_raw(),
+                        size.width.into(),
+                        size.height.into(),
+                        w,
+                        &strokes,
+                        inverted,
+                    )
+                }
+            })
             .map(|frame| CompositedPage {
                 highlights: overlays,
+                strokes,
                 image: Arc::new(RenderImage::new(vec![frame])),
             });
         }
@@ -834,6 +903,7 @@ impl Reader {
             .child(
                 div()
                     .id(("pdf-page", page))
+                    .debug_selector(move || format!("pdf-page-{page}"))
                     .w(px(width))
                     .h(px(height))
                     .relative()
@@ -849,42 +919,72 @@ impl Reader {
                                 this.start_pan(event, window, cx);
                             } else {
                                 this.focus.focus(window);
-                                if image_ready
-                                    && this.highlight_color.is_some()
-                                    && let Some(bounds) = down_bounds.get()
-                                {
-                                    this.drag_start =
-                                        Some((page, Self::page_point(bounds, event.position)));
+                                if image_ready && let Some(bounds) = down_bounds.get() {
+                                    if this.dock_selection.index == 9 {
+                                        this.start_erasing(page, bounds, event.position, cx);
+                                        cx.stop_propagation();
+                                        return;
+                                    }
+                                    if this.highlight_color.is_none() {
+                                        return;
+                                    }
+                                    if this.file_task.is_some() {
+                                        return;
+                                    }
+                                    let start = Self::page_point(bounds, event.position);
+                                    this.drag_start = Some((page, start));
                                     this.live_selection.clear();
+                                    this.live_stroke = drawing::new_stroke(
+                                        page,
+                                        this.dock_selection.index,
+                                        this.preferred_highlight,
+                                        start,
+                                    );
                                     cx.notify();
                                 }
                             }
                             cx.stop_propagation();
                         }),
                     )
-                    .when(image.is_some() && self.highlight_color.is_some(), |el| {
-                        el.cursor(if self.dock_selection.index == 3 {
-                            CursorStyle::Crosshair
-                        } else {
-                            CursorStyle::IBeam
-                        })
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                                if let Some(bounds) = up_bounds.get() {
-                                    this.finish_selection(page, bounds, event.position, window, cx);
-                                }
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                                if let Some(bounds) = out_bounds.get() {
-                                    this.finish_selection(page, bounds, event.position, window, cx);
-                                }
-                            }),
-                        )
-                    })
+                    .when(
+                        image.is_some()
+                            && (self.highlight_color.is_some() || self.dock_selection.index == 9),
+                        |el| {
+                            el.cursor(if matches!(self.dock_selection.index, 2..=4 | 9) {
+                                CursorStyle::Crosshair
+                            } else {
+                                CursorStyle::IBeam
+                            })
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                                    if let Some(bounds) = up_bounds.get() {
+                                        this.finish_selection(
+                                            page,
+                                            bounds,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                                    if let Some(bounds) = out_bounds.get() {
+                                        this.finish_selection(
+                                            page,
+                                            bounds,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                        },
+                    )
                     .when_some(self.pan_cursor(window), |el, cursor| el.cursor(cursor))
                     .when(image.is_none(), |el| {
                         el.child(div().p_6().text_color(rgb(0x555555)).child(status))
@@ -898,6 +998,9 @@ impl Reader {
                             move |bounds, _, window, _| {
                                 for preview in area_previews {
                                     window.paint_quad(preview.quad(bounds));
+                                }
+                                for stroke in stroke_previews {
+                                    drawing::paint_preview(&stroke, bounds, w, window);
                                 }
                                 if dragging {
                                     window.on_mouse_event(
@@ -917,8 +1020,7 @@ impl Reader {
                                                             event.position,
                                                         );
                                                     } else {
-                                                        this.drag_start = None;
-                                                        this.live_selection.clear();
+                                                        this.cancel_annotation_drag();
                                                     }
                                                     cx.notify();
                                                 }

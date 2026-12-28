@@ -24,7 +24,7 @@ impl AreaPreview {
             ),
             px(0.),
             rgba((self.color & 0xffffff00) | (self.color & 0xff).min(0x60)),
-            px(1.),
+            px(2.),
             rgba(self.color | 0xff),
             BorderStyle::default(),
         )
@@ -80,17 +80,43 @@ impl Reader {
         let Some(annotations) = &self.annotations else {
             return;
         };
-        match annotations.highlights(self.document.page_count as u32) {
-            Ok(highlights) => {
-                self.highlights.clear();
-                for highlight in highlights {
-                    self.highlights
-                        .entry(highlight.page as usize)
+        match annotations.rendered_annotations(self.document.page_count as u32) {
+            Ok(records) => {
+                self.rendered_annotations.clear();
+                for (id, annotation) in records {
+                    self.rendered_annotations
+                        .entry(annotation.page() as usize)
                         .or_default()
-                        .push((
+                        .push((id, annotation));
+                }
+                self.refresh_visible_annotations();
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn refresh_visible_annotations(&mut self) {
+        use cinnabar_core::annotations::NativeAnnotation;
+        self.highlights.clear();
+        self.strokes.clear();
+        for (&page, records) in &self.rendered_annotations {
+            for (id, annotation) in records {
+                if !id.is_empty()
+                    && (self.pending_erase.contains(id)
+                        || self
+                            .eraser_drag
+                            .as_ref()
+                            .is_some_and(|drag| drag.ids.contains(id)))
+                {
+                    continue;
+                }
+                match annotation {
+                    NativeAnnotation::Highlight(highlight) => {
+                        self.highlights.entry(page).or_default().push((
                             highlight
                                 .rects
-                                .into_iter()
+                                .iter()
                                 .map(|rect| SelectionBounds {
                                     x: rect.x,
                                     y: rect.y,
@@ -100,11 +126,16 @@ impl Reader {
                                 .collect(),
                             highlight.color,
                         ));
+                    }
+                    NativeAnnotation::Stroke(stroke) => {
+                        self.strokes
+                            .entry(page)
+                            .or_default()
+                            .push(super::drawing::page_stroke(stroke));
+                    }
                 }
             }
-            Err(error) => self.error = Some(error.to_string()),
         }
-        cx.notify();
     }
 
     pub(super) fn save_highlight(
@@ -171,6 +202,7 @@ impl Reader {
                     }
                     Err(error) => this.error = Some(format!("Highlight was not saved: {error}")),
                 }
+                this.start_next_stroke(cx);
                 cx.notify();
             });
         }));
@@ -182,6 +214,25 @@ impl Reader {
 mod tests {
     use super::{Reader, area_bounds};
     use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn area_preview_stroke_shows_the_opaque_selected_color() {
+        for color in [0xffda42c0, 0xff5c7a80, 0x42a5ff40, 0x7cd992c0] {
+            let preview = super::AreaPreview {
+                page: 1,
+                rect: cinnabar_pdf::SelectionBounds {
+                    x: 0.1,
+                    y: 0.2,
+                    width: 0.3,
+                    height: 0.4,
+                },
+                color,
+            };
+            let quad = preview.quad(Bounds::new(point(px(0.), px(0.)), size(px(600.), px(800.))));
+            assert_eq!(quad.border_color, gpui::rgba(color | 0xff).into());
+            assert_eq!(quad.border_widths, gpui::Edges::all(px(2.)));
+        }
+    }
 
     #[test]
     fn area_preview_starts_before_the_commit_threshold_without_saving_tiny_boxes() {
