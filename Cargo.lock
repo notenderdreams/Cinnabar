@@ -928,6 +928,7 @@ dependencies = [
  "gpui-component",
  "image",
  "tempfile",
+ "objc2",
  "tokio",
  "uuid",
 ]

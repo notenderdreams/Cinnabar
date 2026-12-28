@@ -1,5 +1,7 @@
 mod ai;
 mod library;
+#[cfg(target_os = "macos")]
+mod mac_input;
 mod preferences;
 mod reader;
 #[cfg(test)]
@@ -52,6 +54,8 @@ fn main() {
     Application::new()
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            mac_input::register_middle_drag();
             gpui_component::init(cx);
             cx.set_global(preferences::Preferences::default());
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
