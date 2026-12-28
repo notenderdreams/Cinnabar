@@ -2,7 +2,7 @@ use super::controls::*;
 use super::*;
 use gpui_component::text::TextView;
 
-const WIDTH: f32 = 384.;
+pub(super) const WIDTH: f32 = 384.;
 
 pub(super) struct ChatMessage {
     user: bool,
@@ -167,9 +167,12 @@ impl Reader {
     }
 
     pub fn show_contents(&self, window: &Window) -> bool {
-        self.sidebar_open
-            && (!self.assistant_open
-                || f32::from(window.viewport_size().width) >= SIDEBAR_WIDTH + WIDTH + 360.)
+        self.sidebar_open && self.contents_fit(window)
+    }
+
+    pub(super) fn contents_fit(&self, window: &Window) -> bool {
+        !self.assistant_open
+            || f32::from(window.viewport_size().width) >= SIDEBAR_WIDTH + WIDTH + 360.
     }
 
     pub fn panel_widths(&self, window: &Window) -> f32 {
@@ -182,10 +185,13 @@ impl Reader {
         left + right
     }
 
-    pub fn toggle_assistant(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn toggle_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut top = self.page_list.logical_scroll_top();
         let before = self.available_width(window);
         self.assistant_open = !self.assistant_open;
+        if !self.assistant_open && self.ai_input.focus_handle(cx).is_focused(window) {
+            self.focus.focus(window);
+        }
         self.save_preferences(cx);
         if self.zoom.is_none() {
             top.offset_in_item *= self.available_width(window) / before;

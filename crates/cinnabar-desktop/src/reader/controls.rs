@@ -156,13 +156,20 @@ impl Selection {
 
 // CSS cubic-bezier(0, 0, 0.2, 1), solving x(t) for its time parameter.
 fn ease_out(progress: f32) -> f32 {
-    if !(0. ..1.).contains(&progress) {
-        return progress;
+    cubic_ease_out(progress, 0., 0., 0.2)
+}
+
+pub(super) fn cubic_ease_out(progress: f32, x1: f32, y1: f32, x2: f32) -> f32 {
+    if progress <= 0. {
+        return 0.;
+    }
+    if progress >= 1. {
+        return 1.;
     }
     let (mut low, mut high) = (0_f32, 1_f32);
     for _ in 0..16 {
         let t = (low + high) * 0.5;
-        let x = 0.6 * (1. - t) * t * t + t.powi(3);
+        let x = 3. * x1 * (1. - t).powi(2) * t + 3. * x2 * (1. - t) * t * t + t.powi(3);
         if x < progress {
             low = t;
         } else {
@@ -170,7 +177,7 @@ fn ease_out(progress: f32) -> f32 {
         }
     }
     let t = (low + high) * 0.5;
-    t * t * (3. - 2. * t)
+    3. * y1 * (1. - t).powi(2) * t + t * t * (3. - 2. * t)
 }
 
 pub fn icon(name: &'static str, size: f32, color: u32) -> Svg {

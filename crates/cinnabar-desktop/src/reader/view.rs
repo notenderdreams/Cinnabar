@@ -1,5 +1,77 @@
 use super::controls::*;
 use super::*;
+use std::io::Cursor;
+
+const SIDEBAR_SLIDE: Duration = Duration::from_millis(300);
+
+pub(super) struct SidebarMotion {
+    open: bool,
+    from: f32,
+    started: Instant,
+}
+
+impl SidebarMotion {
+    fn position(&self, now: Instant) -> f32 {
+        let time = now.duration_since(self.started).as_secs_f32() / SIDEBAR_SLIDE.as_secs_f32();
+        let target = if self.open { 1. } else { 0. };
+        self.from + (target - self.from) * cubic_ease_out(time, 0.16, 1., 0.3)
+    }
+
+    fn update(state: &mut Option<Self>, open: bool, window: &Window) -> f32 {
+        let now = Instant::now();
+        let motion = state.get_or_insert(Self {
+            open,
+            from: if open { 1. } else { 0. },
+            started: now,
+        });
+        if motion.open != open {
+            *motion = Self {
+                open,
+                from: motion.position(now),
+                started: now,
+            };
+        }
+        let position = motion.position(now);
+        if position != if open { 1. } else { 0. } {
+            window.request_animation_frame();
+        }
+        position
+    }
+}
+
+impl Reader {
+    fn copy_page_image(&mut self, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let page = self.page;
+        self.copy_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let frame = Document::render_file(&path, page, 1600)?;
+                    let mut pixels = frame.into_buffer();
+                    for pixel in pixels.pixels_mut() {
+                        pixel.0.swap(0, 2);
+                    }
+                    let mut output = Cursor::new(Vec::new());
+                    image::DynamicImage::ImageRgba8(pixels)
+                        .write_to(&mut output, image::ImageFormat::Png)
+                        .map_err(|error| error.to_string())?;
+                    Ok::<_, String>(output.into_inner())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.copy_task = None;
+                match result {
+                    Ok(bytes) => cx.write_to_clipboard(ClipboardItem::new_image(
+                        &Image::from_bytes(ImageFormat::Png, bytes),
+                    )),
+                    Err(error) => this.error = Some(format!("Could not copy page image: {error}")),
+                }
+                cx.notify();
+            });
+        }));
+    }
+}
 
 pub fn paper_shadows() -> Vec<BoxShadow> {
     vec![
@@ -25,55 +97,102 @@ impl Render for Reader {
             .zoom
             .unwrap_or(available / self.dimensions[self.page - 1].0);
         let reader = cx.entity();
-
-        let assistant = self
-            .assistant_open
-            .then(|| self.assistant_panel(name.clone(), window, cx));
-        let compact = f32::from(window.viewport_size().width) < 940.;
+        let sidebar_open = self.show_contents(window);
+        let sidebar_position =
+            SidebarMotion::update(&mut self.sidebar_motion, sidebar_open, window);
+        let assistant_position =
+            SidebarMotion::update(&mut self.assistant_motion, self.assistant_open, window);
+        let assistant = (assistant_position > 0.).then(|| {
+            div()
+                .id("reader-assistant-sidebar")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px((assistant_position - 1.) * assistant::WIDTH))
+                .occlude()
+                .flex()
+                .child(self.assistant_panel(name.clone(), window, cx))
+        });
+        let header_width = f32::from(window.viewport_size().width);
+        let compact = header_width < 940.;
+        let editing_page = self.page_input.focus_handle(cx).is_focused(window);
+        let page_label = self.page.to_string();
+        let total_pages = self.document.page_count;
         let header = div()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl(px(crate::ui::titlebar_inset()))
-            .pr(px(8.))
             .gap(px(6.))
             .bg(rgb(ui.surface))
             .border_b_1()
             .border_color(rgb(ui.line))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .child(
-                        ui.button("Library", "ArrowLeft", 28.)
-                            .on_click(|_, _, cx| cx.dispatch_action(&ShowLibrary)),
-                    )
-                    .when(!compact, |el| el.child(ui.separator()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(ui.bright))
-                            .font_weight(FontWeight::MEDIUM)
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move()
-                            })
-                            .child(name),
-                    ),
+                div().flex_1().min_w_0().child(
+                    div()
+                        .pl(px(crate::ui::titlebar_inset()))
+                        .flex()
+                        .items_center()
+                        .child(
+                            ui.button("Library", "ArrowLeft", 28.)
+                                .on_click(|_, _, cx| cx.dispatch_action(&ShowLibrary)),
+                        )
+                        .when(!compact, |el| el.child(ui.separator()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(ui.bright))
+                                .font_weight(FontWeight::MEDIUM)
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.start_window_move()
+                                })
+                                .child(name),
+                        ),
+                ),
             )
             .child(
                 ui.track()
-                    .gap(px(2.))
+                    .pl(px(8.))
+                    .gap(px(4.))
                     .child(
                         div()
-                            .w(px(58.))
-                            .child(Input::new(&self.page_input).xsmall()),
+                            .relative()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .text_color(rgb(ui.bright))
+                            .when(editing_page, |el| {
+                                let digits = self.page_input.read(cx).value().len().clamp(1, 8);
+                                el.w(px(14. + 7. * digits as f32))
+                            })
+                            .when(!editing_page, |el| el.pl(px(5.)).child(page_label))
+                            .child(
+                                div().absolute().inset_0().child(
+                                    Input::new(&self.page_input)
+                                        .xsmall()
+                                        .appearance(false)
+                                        .px(px(2.))
+                                        .text_size(px(11.))
+                                        .line_height(px(16.))
+                                        .when(!editing_page, |el| el.opacity(0.)),
+                                ),
+                            ),
                     )
-                    .child(div().child(format!("/ {}", self.document.page_count)))
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .pr(px(4.))
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .text_color(rgb(ui.dim))
+                            .child(format!("/ {total_pages}")),
+                    )
                     .child(ui.divider())
                     .child(
                         ui.button("Copy Page Text", "Copy", 24.)
@@ -89,47 +208,64 @@ impl Render for Reader {
                                 }
                             })),
                     )
-                    .child(ui.button("Capture Page", "Camera", 24.).opacity(0.35)),
+                    .child(
+                        ui.button("Copy Page Image", "Camera", 24.)
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_page_image(cx))),
+                    ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(if compact { 0. } else { 4. }))
-                    .child(ui.button("Search", "MagnifyingGlass", 28.).opacity(0.35))
-                    .child(ui.button("Notebooks", "Notebook", 28.).opacity(0.35))
-                    .child(
-                        ui.button(
-                            "Toggle theme (⌘I)",
-                            if gpui_component::Theme::global(cx).is_dark() {
-                                "Sun"
-                            } else {
-                                "Moon"
-                            },
-                            28.,
+                div().flex_1().min_w_0().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr(px(8.))
+                        .gap(px(if compact { 0. } else { 4. }))
+                        .when(header_width >= 1100., |el| {
+                            el.child(ui.button("Search", "MagnifyingGlass", 28.).opacity(0.35))
+                                .child(ui.button("Notebooks", "Notebook", 28.).opacity(0.35))
+                        })
+                        .child(
+                            ui.button(
+                                "Toggle theme (⌘I)",
+                                if gpui_component::Theme::global(cx).is_dark() {
+                                    "Sun"
+                                } else {
+                                    "Moon"
+                                },
+                                28.,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_theme(window, cx)),
+                            ),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
-                    )
-                    .child(self.display_button(cx))
-                    .child(Strip::Layout.render(
-                        self,
-                        &[
-                            ("Continuous Scroll", "Rows"),
-                            ("Single Page", "File"),
-                            ("Side by Side", "Columns"),
-                        ],
-                        cx,
-                    ))
-                    .when(!compact, |el| el.child(ui.separator()))
-                    .child(ui.zoom_stepper(percent, cx))
-                    .child(
-                        ui.primary("Save PDF", "FloppyDisk").on_click(
+                        .child(self.display_button(cx))
+                        .when(!compact, |el| {
+                            el.child(Strip::Layout.render(
+                                self,
+                                &[
+                                    ("Continuous Scroll", "Rows"),
+                                    ("Single Page", "File"),
+                                    ("Side by Side", "Columns"),
+                                ],
+                                cx,
+                            ))
+                        })
+                        .when(!compact, |el| el.child(ui.separator()))
+                        .child(ui.zoom_stepper(percent, cx))
+                        .child(ui.primary("Save PDF", "FloppyDisk").on_click(
                             cx.listener(|this, _, window, cx| this.export_pdf(window, cx)),
-                        ),
-                    ),
+                        )),
+                ),
             );
 
         let sidebar = div()
+            .id("reader-sidebar")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px((sidebar_position - 1.) * SIDEBAR_WIDTH))
+            .occlude()
             .w(px(SIDEBAR_WIDTH))
             .flex_shrink_0()
             .flex()
@@ -158,12 +294,14 @@ impl Render for Reader {
                         ],
                         cx,
                     ))
-                    .child(
-                        ui.button("Hide Sidebar", "SidebarSimple", 28.)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_sidebar(cx);
-                            })),
-                    ),
+                    .when(sidebar_open, |el| {
+                        el.child(
+                            ui.button("Hide Sidebar", "PanelLeft", 28.)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_sidebar(window, cx);
+                                })),
+                        )
+                    }),
             )
             .child({
                 let page_count = self.document.page_count;
@@ -282,8 +420,8 @@ impl Render for Reader {
             .on_action(cx.listener(|this, _: &ToggleAssistant, window, cx| {
                 this.toggle_assistant(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.toggle_sidebar(cx);
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx);
             }))
             .child(header)
             .when_some(self.error.clone(), |view, error| {
@@ -295,7 +433,10 @@ impl Render for Reader {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(self.show_contents(window), |el| el.child(sidebar))
+                    .overflow_hidden()
+                    .when(sidebar_open, |el| {
+                        el.child(div().w(px(SIDEBAR_WIDTH)).flex_none())
+                    })
                     .child(
                         div()
                             .relative()
@@ -305,15 +446,18 @@ impl Render for Reader {
                             .child(viewport)
                             .child(dock)
                             .when(!self.assistant_open, |el| {
+                                let reveal = 1. - assistant_position;
                                 el.child(
                                     div()
                                         .absolute()
-                                        .right(px(12.))
+                                        .right(px(12. * reveal))
                                         .top(px(8.))
-                                        .rounded(px(6.))
+                                        .opacity(reveal)
+                                        .rounded(px(8.))
                                         .bg(rgb(ui.surface))
                                         .border_1()
                                         .border_color(rgb(ui.line))
+                                        .shadow(vec![shadow(ui.raised_shadow, 2., 6., 0.)])
                                         .child(
                                             ui.button("Show AI Assistant (⌘J)", "StarFour", 28.)
                                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -323,6 +467,30 @@ impl Render for Reader {
                                 )
                             }),
                     )
+                    .when(self.assistant_open, |el| {
+                        el.child(div().w(px(assistant::WIDTH)).flex_none())
+                    })
+                    .when(sidebar_position > 0., |el| el.child(sidebar))
+                    .when(!sidebar_open && self.contents_fit(window), |el| {
+                        let reveal = 1. - sidebar_position;
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(8.))
+                                .left(px(12. * reveal))
+                                .opacity(reveal)
+                                .rounded(px(8.))
+                                .bg(rgb(ui.surface))
+                                .border_1()
+                                .border_color(rgb(ui.line))
+                                .shadow(vec![shadow(ui.raised_shadow, 2., 6., 0.)])
+                                .child(ui.button("Show Sidebar", "PanelLeft", 28.).on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.toggle_sidebar(window, cx);
+                                    }),
+                                )),
+                        )
+                    })
                     .children(assistant),
             )
             .into_any_element()

@@ -50,6 +50,7 @@ pub(crate) struct Reader {
     annotations: Option<cinnabar_core::annotations::AnnotationDocument>,
     annotation_task: Option<Task<()>>,
     file_task: Option<Task<()>>,
+    copy_task: Option<Task<()>>,
     ai_input: Entity<InputState>,
     ai_messages: Vec<assistant::ChatMessage>,
     ai_error: Option<String>,
@@ -61,9 +62,11 @@ pub(crate) struct Reader {
     progress_task: Option<Task<()>>,
     _release_subscription: Subscription,
     assistant_open: bool,
+    assistant_motion: Option<view::SidebarMotion>,
     dock_selection: controls::Selection,
     panel_selection: controls::Selection,
     sidebar_open: bool,
+    sidebar_motion: Option<view::SidebarMotion>,
     layout_selection: controls::Selection,
     path: PathBuf,
     document: Document,
@@ -161,19 +164,20 @@ impl Reader {
             }
         });
         let subscription = cx.subscribe_in(&page_input, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
+            cx.notify();
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let value = this.page_input.read(cx).value();
                 match value.trim().parse::<usize>() {
                     Ok(page) if (1..=this.document.page_count).contains(&page) => {
                         this.go(page, window, cx);
-                        this.focus.focus(window);
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.focus.focus(window);
+                        }
                     }
                     _ => {
-                        this.error = Some(format!(
-                            "Enter a page from 1 to {}.",
-                            this.document.page_count
-                        ));
-                        cx.notify();
+                        this.page_input.update(cx, |input, cx| {
+                            input.set_value(this.page.to_string(), window, cx)
+                        });
                     }
                 }
             }
@@ -229,6 +233,7 @@ impl Reader {
             annotations: None,
             annotation_task: None,
             file_task: None,
+            copy_task: None,
             ai_input,
             ai_messages: Vec::new(),
             ai_error: None,
@@ -247,9 +252,11 @@ impl Reader {
                 this.save_preferences(cx);
             }),
             assistant_open: settings.assistant_open,
+            assistant_motion: None,
             dock_selection: controls::Selection::new(0),
             panel_selection: controls::Selection::new(0),
             sidebar_open: settings.sidebar_open,
+            sidebar_motion: None,
             layout_selection: controls::Selection::new(0),
             path,
             document,
@@ -450,11 +457,15 @@ impl Reader {
         cx.notify();
     }
 
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        let top = self.page_list.logical_scroll_top();
+    fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let mut top = self.page_list.logical_scroll_top();
+        let before = self.available_width(window);
         self.sidebar_open = !self.sidebar_open;
-        self.page_list.reset(self.document.page_count);
-        self.page_list.scroll_to(top);
+        if self.zoom.is_none() && self.available_width(window) != before {
+            top.offset_in_item *= self.available_width(window) / before;
+            self.page_list.reset(self.document.page_count);
+            self.page_list.scroll_to(top);
+        }
         self.save_preferences(cx);
         cx.notify();
     }

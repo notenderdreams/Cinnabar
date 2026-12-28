@@ -14,7 +14,7 @@ pub fn selected_tool(glyph: &'static str, size: f32) -> (&'static str, f32) {
     }
 }
 
-// Cinnabar's ScanSparkleIcon and Lucide's Highlighter, StickyNote and Palette (LICENSE-lucide).
+// Cinnabar's ScanSparkleIcon and Lucide's Highlighter, StickyNote, Palette and PanelLeft (LICENSE-lucide).
 pub fn svg_asset(name: &str) -> Option<String> {
     // The scan brackets are open paths. Only the closed sparkle takes a fill.
     let fill = if name == "ScanSparkle-fill" {
@@ -24,6 +24,7 @@ pub fn svg_asset(name: &str) -> Option<String> {
     };
     let weight = if name == "Freehand-bold" { 2.6 } else { 2. };
     let strokes = match name {
+        "PanelLeft" => r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#,
         "ScanSparkle" | "ScanSparkle-fill" => {
             r#"<path d="M3 6.5V5a2 2 0 0 1 2-2h1.5"/><path d="M17.5 3H19a2 2 0 0 1 2 2v1.5"/><path d="M21 17.5V19a2 2 0 0 1-2 2h-1.5"/><path d="M6.5 21H5a2 2 0 0 1-2-2v-1.5"/><g transform="translate(12 12) scale(0.8) translate(-12 -12)"><path d="M10.5279 7.13967C11.3077 5.71322 11.6977 5 11.9958 5C12.294 5 12.6839 5.71322 13.4638 7.13967C14.2665 8.60787 15.3392 9.69316 16.8489 10.52C18.2778 11.3026 18.9922 11.6938 18.9922 11.9923C18.9922 12.2908 18.2773 12.6825 16.8475 13.4658C15.3808 14.2693 14.2966 15.3432 13.4706 16.8545C12.6889 18.2848 12.298 19 11.9998 19C11.7017 19 11.3104 18.2844 10.5279 16.853C9.7252 15.3848 8.65247 14.2995 7.14272 13.4727C5.70903 12.6875 4.99219 12.2949 4.99219 11.9964C4.99219 11.6978 5.70903 11.3052 7.14272 10.52C8.65247 9.69316 9.7252 8.60787 10.5279 7.13967Z"/></g>"#
         }
@@ -116,9 +117,6 @@ fn geometry(name: &str) -> Option<&'static str> {
         }
         "Info" => {
             r#"<path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/>"#
-        }
-        "SidebarSimple" => {
-            r#"<path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/>"#
         }
         "Cursor" => {
             r#"<path d="M168,132.69,214.08,115l.33-.13A16,16,0,0,0,213,85.07L52.92,32.8A15.95,15.95,0,0,0,32.8,52.92L85.07,213a15.82,15.82,0,0,0,14.41,11l.78,0a15.84,15.84,0,0,0,14.61-9.59l.13-.33L132.69,168,184,219.31a16,16,0,0,0,22.63,0l12.68-12.68a16,16,0,0,0,0-22.63ZM195.31,208,144,156.69a16,16,0,0,0-26,4.93c0,.11-.09.22-.13.32l-17.65,46L48,48l159.85,52.2-45.95,17.64-.32.13a16,16,0,0,0-4.93,26h0L208,195.31Z"/>"#
