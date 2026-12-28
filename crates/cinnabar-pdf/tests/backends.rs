@@ -12,6 +12,13 @@ fn opens_and_renders_pdf_upright_in_bgra() {
     let document = Document::open(&fixture.0).unwrap();
     assert_eq!(document.page_count, 1);
     assert_eq!(document.dimensions(1).unwrap(), (100., 200.));
+    let text = document.page_text(1).unwrap();
+    assert!(
+        text.contains("First line") && text.contains("Second line"),
+        "{text:?}"
+    );
+    assert!(document.page_text(0).is_err());
+    assert!(document.page_text(2).is_err());
     let frame = Document::render_file(&fixture.0, 1, 100).unwrap();
     let bitmap = frame.buffer();
     assert_eq!(bitmap.dimensions(), (100, 200));

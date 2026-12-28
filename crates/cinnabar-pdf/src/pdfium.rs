@@ -78,6 +78,17 @@ impl Document {
         Ok(dimensions)
     }
 
+    pub fn page_text(&self, number: usize) -> Result<String, String> {
+        let page = self.page(number)?;
+        let bounds = page
+            .boundaries()
+            .bounding()
+            .map_err(|error| format!("PDFium could not read page {number} bounds: {error}"))?;
+        page.text()
+            .map(|text| text.inside_rect(bounds.bounds))
+            .map_err(|error| format!("PDFium could not extract page {number} text: {error}"))
+    }
+
     pub fn render_file(path: &Path, number: usize, width: u32) -> Result<Frame, String> {
         render(path, number, width)
     }
@@ -219,6 +230,13 @@ mod tests {
             assert_eq!(document.dimensions(1).unwrap(), expected);
             assert!(document.dimensions(0).is_err());
             assert!(document.dimensions(2).is_err());
+            let text = document.page_text(1).unwrap();
+            assert!(
+                text.contains("First line") && text.contains("Second line"),
+                "{text:?}"
+            );
+            assert!(document.page_text(0).is_err());
+            assert!(document.page_text(2).is_err());
             let frame = Document::render_file(&fixture.0, 1, 300).unwrap();
             let bitmap = frame.buffer();
             let display = |(x, y): (f32, f32)| match rotation {

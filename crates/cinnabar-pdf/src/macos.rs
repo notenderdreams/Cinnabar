@@ -121,6 +121,14 @@ impl Document {
         Self::page_dimensions(&page)
     }
 
+    pub fn page_text(&self, number: usize) -> Result<String, String> {
+        let index = number.checked_sub(1).ok_or("Page does not exist.")?;
+        let page = unsafe { self.pdfkit.pageAtIndex(index) }.ok_or("Page does not exist.")?;
+        Ok(unsafe { page.string() }
+            .map(|text| text.to_string())
+            .unwrap_or_default())
+    }
+
     fn page_dimensions(page: &CGPDFPage) -> Result<(f64, f64), String> {
         let rect = CGPDFPage::box_rect(Some(page), CGPDFBox::CropBox);
         let (mut w, mut h) = (rect.size.width, rect.size.height);
