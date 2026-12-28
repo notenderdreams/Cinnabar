@@ -1,3 +1,4 @@
+mod library;
 mod reader;
 mod ui;
 mod workspace;
@@ -12,6 +13,7 @@ actions!(
     [
         Quit,
         OpenDocument,
+        ShowLibrary,
         NextPage,
         PreviousPage,
         FirstPage,

@@ -41,6 +41,9 @@ struct PageRender {
 }
 
 pub(crate) struct Reader {
+    library: Option<crate::library::ReadingSession>,
+    progress_task: Option<Task<()>>,
+    release_subscription: Option<Subscription>,
     assistant_open: bool,
     dock_selection: controls::Selection,
     panel_selection: controls::Selection,
@@ -183,6 +186,9 @@ impl Reader {
             });
         });
         Self {
+            library: None,
+            progress_task: None,
+            release_subscription: None,
             assistant_open: true,
             dock_selection: controls::Selection::new(0),
             panel_selection: controls::Selection::new(0),
@@ -214,6 +220,40 @@ impl Reader {
 
     fn custom_highlight(color: Hsla) -> u32 {
         (u32::from(Rgba::from(color)) & 0xffffff00) | 0xc0
+    }
+
+    pub(crate) fn has_unsaved_highlights(&self) -> bool {
+        !self.highlights.is_empty()
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub(crate) fn focus(&self, window: &mut Window) {
+        self.focus.focus(window);
+    }
+
+    pub(crate) fn resume(
+        &mut self,
+        library: cinnabar_core::library::LibraryState,
+        document: &cinnabar_core::library::LibraryDocument,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.library = Some(crate::library::ReadingSession::new(
+            library,
+            document.id.clone(),
+            document.last_read_page.unwrap_or(1),
+        ));
+        self.release_subscription = Some(cx.on_release(|this, _| {
+            if let Some(session) = &this.library
+                && let Err(error) = session.save()
+            {
+                eprintln!("Could not save reading position: {error}");
+            }
+        }));
+        self.go(document.last_read_page.unwrap_or(1) as usize, window, cx);
     }
 
     fn set_highlight_color(&mut self, color: Option<u32>, cx: &mut Context<Self>) {
@@ -282,6 +322,24 @@ impl Reader {
         self.page_input.update(cx, |input, cx| {
             input.set_value(page.to_string(), window, cx)
         });
+        if let Some(session) = self.library.clone() {
+            session.set_page(page as u32);
+            self.progress_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { session.save() })
+                    .await;
+                if let Err(error) = result {
+                    let _ = this.update(cx, |this, cx| {
+                        this.error = Some(format!("Could not save reading position: {error}"));
+                        cx.notify();
+                    });
+                }
+            }));
+        }
         cx.notify();
     }
 

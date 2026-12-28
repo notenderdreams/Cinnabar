@@ -48,8 +48,8 @@ impl Render for Reader {
                     .flex()
                     .items_center()
                     .child(
-                        ui.button("Open PDF", "ArrowLeft", 28.)
-                            .on_click(|_, _, cx| cx.dispatch_action(&OpenDocument)),
+                        ui.button("Library", "ArrowLeft", 28.)
+                            .on_click(|_, _, cx| cx.dispatch_action(&ShowLibrary)),
                     )
                     .when(!compact, |el| el.child(ui.separator()))
                     .child(
