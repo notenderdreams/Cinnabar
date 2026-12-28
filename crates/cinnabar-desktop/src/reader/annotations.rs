@@ -11,7 +11,7 @@ impl Reader {
         self.reload_annotations(cx);
     }
 
-    fn reload_annotations(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_annotations(&mut self, cx: &mut Context<Self>) {
         let Some(annotations) = &self.annotations else {
             return;
         };

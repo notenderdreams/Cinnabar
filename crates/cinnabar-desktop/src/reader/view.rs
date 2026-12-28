@@ -108,7 +108,7 @@ impl Render for Reader {
                             },
                             28.,
                         )
-                        .on_click(|_, window, cx| toggle_theme(window, cx)),
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
                     )
                     .child(
                         ui.button("Display Filters", "SlidersHorizontal", 28.)
@@ -160,8 +160,7 @@ impl Render for Reader {
                     .child(
                         ui.button("Hide Sidebar", "SidebarSimple", 28.)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_open = false;
-                                cx.notify();
+                                this.toggle_sidebar(cx);
                             })),
                     ),
             )
@@ -254,7 +253,15 @@ impl Render for Reader {
             .line_height(px(16.))
             .track_focus(&self.focus)
             .key_context("Reader")
-            .on_action(|_: &ToggleTheme, window, cx| toggle_theme(window, cx))
+            .on_action(
+                cx.listener(|this, _: &ToggleTheme, window, cx| this.toggle_theme(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ImportAnnotations, window, cx| {
+                this.import_annotations(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExportAnnotations, window, cx| {
+                this.export_annotations(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &NextPage, window, cx| this.go(this.page + 1, window, cx)),
             )
@@ -274,9 +281,7 @@ impl Render for Reader {
                 this.toggle_assistant(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.sidebar_open = !this.sidebar_open;
-                this.page_list.reset(this.document.page_count);
-                cx.notify();
+                this.toggle_sidebar(cx);
             }))
             .child(header)
             .when_some(self.error.clone(), |view, error| {

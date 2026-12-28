@@ -69,20 +69,7 @@ pub struct AnnotationDocument(Arc<Mutex<State>>);
 
 impl AnnotationDocument {
     pub fn open(directory: &Path, source: &Path) -> Result<Self> {
-        let source = source.canonicalize().context("Could not locate the PDF")?;
-        let mut file = File::open(&source).context("Could not fingerprint the PDF")?;
-        let mut digest = Sha256::new();
-        digest.update(source.as_os_str().as_encoded_bytes());
-        digest.update([0]);
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
-        }
-        let key = format!("{:x}", digest.finalize());
+        let key = source_key(source)?;
         std::fs::create_dir_all(directory)?;
         let mut connection = Connection::open(directory.join("native-annotations.sqlite3"))?;
         connection.busy_timeout(Duration::from_secs(2))?;
@@ -117,6 +104,18 @@ impl AnnotationDocument {
             key,
             record,
         }))))
+    }
+
+    pub fn verify_source(&self, source: &Path) -> Result<()> {
+        let key = source_key(source)?;
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Annotation lock was poisoned"))?;
+        if key != state.key {
+            bail!("The source PDF changed outside Cinnabar. Reopen it before exporting.");
+        }
+        Ok(())
     }
 
     pub fn highlights(&self, page_count: u32) -> Result<Vec<TextHighlight>> {
@@ -314,6 +313,23 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+fn source_key(source: &Path) -> Result<String> {
+    let source = source.canonicalize().context("Could not locate the PDF")?;
+    let mut file = File::open(&source).context("Could not fingerprint the PDF")?;
+    let mut digest = Sha256::new();
+    digest.update(source.as_os_str().as_encoded_bytes());
+    digest.update([0]);
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 #[cfg(test)]

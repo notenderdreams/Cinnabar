@@ -1,5 +1,6 @@
 mod ai;
 mod library;
+mod preferences;
 mod reader;
 #[cfg(test)]
 mod test_support;
@@ -17,6 +18,8 @@ actions!(
         Quit,
         OpenDocument,
         ShowLibrary,
+        ImportAnnotations,
+        ExportAnnotations,
         NextPage,
         PreviousPage,
         FirstPage,
@@ -49,6 +52,7 @@ fn main() {
         .with_assets(ui::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            cx.set_global(preferences::Preferences::default());
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
             let modifier = if cfg!(target_os = "macos") {
                 "cmd"
@@ -71,6 +75,21 @@ fn main() {
                 KeyBinding::new(&format!("{modifier}-i"), ToggleTheme, Some("Reader")),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.set_menus(vec![
+                Menu {
+                    name: "Cinnabar".into(),
+                    items: vec![MenuItem::action("Quit Cinnabar", Quit)],
+                },
+                Menu {
+                    name: "File".into(),
+                    items: vec![
+                        MenuItem::action("Open PDF…", OpenDocument),
+                        MenuItem::separator(),
+                        MenuItem::action("Import Annotations…", ImportAnnotations),
+                        MenuItem::action("Export Annotations…", ExportAnnotations),
+                    ],
+                },
+            ]);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit();

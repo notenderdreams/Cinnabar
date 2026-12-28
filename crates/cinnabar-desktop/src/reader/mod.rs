@@ -1,6 +1,7 @@
 mod annotations;
 mod assistant;
 pub(crate) mod controls;
+mod files;
 mod view;
 
 use crate::*;
@@ -76,6 +77,7 @@ pub(crate) struct Reader {
     page_input: Entity<InputState>,
     color_picker: Entity<ColorPickerState>,
     highlight_color: Option<u32>,
+    preferred_highlight: u32,
     drag_start: Option<(usize, (f32, f32))>,
     live_selection: Vec<SelectionBounds>,
     highlights: HashMap<usize, Vec<Highlight>>,
@@ -138,6 +140,10 @@ impl Reader {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let settings = cx
+            .global::<crate::preferences::Preferences>()
+            .current
+            .clone();
         let page_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let ai_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -170,12 +176,17 @@ impl Reader {
         let focus = cx.focus_handle();
         focus.focus(window);
         let color_picker = cx.new(|cx| ColorPickerState::new(window, cx));
-        color_picker.update(cx, |picker, cx| picker.set_value(rgb(0xffa657), window, cx));
+        color_picker.update(cx, |picker, cx| {
+            picker.set_value(rgb(settings.highlight_color >> 8), window, cx)
+        });
         let color_subscription = cx.subscribe_in(
             &color_picker,
             window,
             |this, _, event: &ColorPickerEvent, window, cx| {
                 let ColorPickerEvent::Change(color) = event;
+                if let Some(color) = color {
+                    this.preferred_highlight = Self::custom_highlight(*color);
+                }
                 let color = if this.dock_selection.index == 1 {
                     color.map(Self::custom_highlight)
                 } else {
@@ -220,15 +231,15 @@ impl Reader {
             library: None,
             progress_task: None,
             release_subscription: None,
-            assistant_open: true,
+            assistant_open: settings.assistant_open,
             dock_selection: controls::Selection::new(0),
             panel_selection: controls::Selection::new(0),
-            sidebar_open: true,
+            sidebar_open: settings.sidebar_open,
             layout_selection: controls::Selection::new(0),
             path,
             document,
             page: 1,
-            zoom: None,
+            zoom: settings.zoom,
             dimensions,
             widest_page,
             renders: HashMap::new(),
@@ -241,6 +252,7 @@ impl Reader {
             page_input,
             color_picker,
             highlight_color: None,
+            preferred_highlight: settings.highlight_color,
             drag_start: None,
             live_selection: Vec::new(),
             highlights: HashMap::new(),
@@ -289,6 +301,10 @@ impl Reader {
 
     fn set_highlight_color(&mut self, color: Option<u32>, cx: &mut Context<Self>) {
         self.highlight_color = color;
+        if let Some(color) = color {
+            self.preferred_highlight = color;
+        }
+        self.save_preferences(cx);
         self.drag_start = None;
         self.live_selection.clear();
         cx.notify();
@@ -391,11 +407,44 @@ impl Reader {
         let new_height = h * zoom.unwrap_or(fit) + PAGE_PADDING;
         anchor.offset_in_item *= new_height / old_height;
         self.zoom = zoom;
+        self.save_preferences(cx);
         self.page_list.reset(self.document.page_count);
         self.page_list.scroll_to(anchor);
         if zoom.is_none() {
             self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
         }
+        cx.notify();
+    }
+
+    fn save_preferences(&mut self, cx: &mut Context<Self>) {
+        let dark = gpui_component::Theme::global(cx).is_dark();
+        if let Err(error) = crate::preferences::Preferences::update(cx, |settings| {
+            settings.theme = if dark {
+                cinnabar_core::settings::Theme::Dark
+            } else {
+                cinnabar_core::settings::Theme::Light
+            };
+            settings.sidebar_open = self.sidebar_open;
+            settings.assistant_open = self.assistant_open;
+            settings.zoom = self.zoom;
+            settings.highlight_color = self.preferred_highlight;
+        }) {
+            self.error = Some(error);
+        }
+    }
+
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        controls::toggle_theme(window, cx);
+        self.save_preferences(cx);
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let top = self.page_list.logical_scroll_top();
+        self.sidebar_open = !self.sidebar_open;
+        self.page_list.reset(self.document.page_count);
+        self.page_list.scroll_to(top);
+        self.save_preferences(cx);
         cx.notify();
     }
 

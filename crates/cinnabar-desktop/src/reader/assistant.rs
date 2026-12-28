@@ -186,6 +186,7 @@ impl Reader {
         let mut top = self.page_list.logical_scroll_top();
         let before = self.available_width(window);
         self.assistant_open = !self.assistant_open;
+        self.save_preferences(cx);
         if self.zoom.is_none() {
             top.offset_in_item *= self.available_width(window) / before;
             self.page_list.reset(self.document.page_count);

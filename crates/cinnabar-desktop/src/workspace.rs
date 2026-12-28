@@ -30,18 +30,37 @@ impl Workspace {
             show_library: true,
         };
         let work = cx.background_executor().spawn(async {
-            let library = crate::library::open()?;
-            let snapshot = library.snapshot().map_err(|error| error.to_string())?;
-            Ok::<_, String>((library, snapshot.documents))
+            let preferences = crate::preferences::Preferences::load(crate::library::directory()?);
+            let library = crate::library::open().and_then(|library| {
+                let snapshot = library.snapshot().map_err(|error| error.to_string())?;
+                Ok((library, snapshot.documents))
+            });
+            Ok::<_, String>((preferences, library))
         });
         workspace.library_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.library_task = None;
                 match result {
-                    Ok((library, documents)) => {
-                        this.library = Some(library);
-                        this.documents = Arc::new(documents);
+                    Ok((preferences, library)) => {
+                        let mode = match preferences.current.theme {
+                            cinnabar_core::settings::Theme::Dark => gpui_component::ThemeMode::Dark,
+                            cinnabar_core::settings::Theme::Light => {
+                                gpui_component::ThemeMode::Light
+                            }
+                        };
+                        gpui_component::Theme::change(mode, Some(window), cx);
+                        this.error = preferences.error.clone();
+                        cx.set_global(preferences);
+                        match library {
+                            Ok((library, documents)) => {
+                                this.library = Some(library);
+                                this.documents = Arc::new(documents);
+                            }
+                            Err(error) => {
+                                this.error = Some(format!("Library unavailable: {error}"))
+                            }
+                        }
                     }
                     Err(error) => this.error = Some(format!("Library unavailable: {error}")),
                 }
