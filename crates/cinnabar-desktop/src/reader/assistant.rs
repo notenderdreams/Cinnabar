@@ -226,6 +226,7 @@ impl Reader {
             )
             .child(
                 ui.step("Switch chat session")
+                    .cursor_default()
                     .w_auto()
                     .px(px(8.))
                     .gap(px(6.))
@@ -242,10 +243,7 @@ impl Reader {
                         cx.notify();
                     })),
             )
-            .child(
-                ui.button("Chat history", "ClockCounterClockwise", 24.)
-                    .opacity(0.35),
-            )
+            .child(ui.unavailable("Chat history", "ClockCounterClockwise", 24.))
             .child(ui.divider())
             .child(
                 ui.button("Close AI panel (⌘J)", "X", 24.)
@@ -339,7 +337,7 @@ impl Reader {
                         .h(px(64.))
                         .px(px(12.))
                         .pt(px(10.))
-                        .child(Input::new(&self.ai_input)),
+                        .child(Input::new(&self.ai_input).appearance(false).h(px(48.))),
                 )
                 .child(
                     div()
@@ -348,22 +346,21 @@ impl Reader {
                         .gap(px(4.))
                         .px(px(6.))
                         .pb(px(6.))
-                        .child(ui.button("Attach file", "Paperclip", 24.).opacity(0.35))
+                        .child(ui.unavailable("Attach file", "Paperclip", 24.))
                         .child(
                             ui.step("Model")
+                                .cursor_default()
                                 .w_auto()
                                 .px(px(8.))
                                 .gap(px(4.))
                                 .child("Codex"),
                         )
                         .child(ui.divider())
-                        .child(ui.button("Snip region from PDF", "Crop", 24.).opacity(0.35))
-                        .child(
-                            ui.button("Attach selected text", "Quotes", 24.)
-                                .opacity(0.35),
-                        )
+                        .child(ui.unavailable("Snip region from PDF", "Crop", 24.))
+                        .child(ui.unavailable("Attach selected text", "Quotes", 24.))
                         .child(
                             ui.step("Include page text in context")
+                                .cursor_default()
                                 .w_auto()
                                 .px(px(6.))
                                 .gap(px(4.))

@@ -49,7 +49,7 @@ impl Workspace {
                                 gpui_component::ThemeMode::Light
                             }
                         };
-                        gpui_component::Theme::change(mode, Some(window), cx);
+                        crate::reader::controls::change_theme(mode, Some(window), cx);
                         this.error = preferences.error.clone();
                         cx.set_global(preferences);
                         match library {

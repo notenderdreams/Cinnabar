@@ -1,6 +1,7 @@
 use super::*;
 use cinnabar_core::settings::{NativeSettings, ReadingTheme};
 use gpui_component::{
+    Selectable,
     button::{Button, ButtonVariants},
     popover::Popover,
     slider::{Slider, SliderEvent, SliderState, SliderValue},
@@ -141,6 +142,7 @@ impl Reader {
                                 Button::new(("reading-theme", index))
                                     .label(label)
                                     .xsmall()
+                                    .selected(active == theme)
                                     .when(active == theme, |button| button.bg(rgb(ui.row_selected)))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.global_mut::<crate::preferences::Preferences>()

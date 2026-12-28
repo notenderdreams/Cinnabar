@@ -98,7 +98,47 @@ pub fn toggle_theme(window: &mut Window, cx: &mut App) {
     } else {
         ThemeMode::Dark
     };
-    Theme::change(mode, Some(window), cx);
+    change_theme(mode, Some(window), cx);
+}
+
+pub fn change_theme(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
+    Theme::change(mode, window, cx);
+    apply_widget_theme(Theme::global_mut(cx));
+}
+
+fn apply_widget_theme(theme: &mut Theme) {
+    let ui = if theme.is_dark() { &DARK } else { &LIGHT };
+    theme.font_family = crate::ui::font_family().into();
+    theme.font_size = px(12.);
+    theme.radius = px(6.);
+    theme.background = rgb(ui.surface).into();
+    theme.foreground = rgb(ui.bright).into();
+    theme.muted = rgb(ui.recessed).into();
+    theme.muted_foreground = rgb(ui.dim).into();
+    theme.border = rgb(ui.line).into();
+    theme.input = rgb(ui.button).into();
+    theme.ring = rgb(ui.pick).into();
+    theme.caret = rgb(ui.pick).into();
+    theme.selection = rgba((ui.pick << 8) | 0x40).into();
+    theme.primary = rgb(0x666da6).into();
+    theme.primary_hover = rgb(0x747ab2).into();
+    theme.primary_active = rgb(0x545a99).into();
+    theme.primary_foreground = rgb(ON_ACCENT).into();
+    theme.secondary = rgb(ui.button).into();
+    theme.secondary_hover = rgb(ui.hover).into();
+    theme.secondary_active = rgb(ui.pressed).into();
+    theme.secondary_foreground = rgb(ui.bright).into();
+    theme.accent = rgb(ui.row_selected).into();
+    theme.accent_foreground = rgb(ui.active).into();
+    theme.popover = rgb(ui.surface).into();
+    theme.popover_foreground = rgb(ui.bright).into();
+    theme.slider_bar = rgb(ui.pick).into();
+    theme.slider_thumb = rgb(ui.bright).into();
+    theme.scrollbar = rgb(ui.surface).into();
+    theme.scrollbar_thumb = rgb(ui.button).into();
+    theme.scrollbar_thumb_hover = rgb(ui.hover).into();
+    theme.title_bar = rgb(ui.surface).into();
+    theme.title_bar_border = rgb(ui.line).into();
 }
 
 const ON_ACCENT: u32 = 0xfdfdff;
@@ -133,23 +173,29 @@ impl Selection {
     pub fn new(index: usize) -> Self {
         Self {
             index,
+            from: index as f32,
             ..Default::default()
         }
     }
-    fn position(&self) -> f32 {
+    fn position_at(&self, now: Instant) -> f32 {
         let to = self.index as f32;
         self.started.map_or(to, |started| {
-            let t = (started.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.);
+            let t = (now.saturating_duration_since(started).as_secs_f32() / GLIDE.as_secs_f32())
+                .min(1.);
             self.from + (to - self.from) * ease_out(t)
         })
     }
 
     pub fn select(&mut self, index: usize) {
+        self.select_at(index, Instant::now());
+    }
+
+    fn select_at(&mut self, index: usize, now: Instant) {
         if self.index != index {
-            self.from = self.position();
+            self.from = self.position_at(now);
             self.index = index;
-            self.started = Some(Instant::now());
-            self.revision += 1;
+            self.started = Some(now);
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 }
@@ -211,6 +257,7 @@ impl Render for Tip {
 fn square(label: &'static str, size: f32) -> Stateful<Div> {
     div()
         .id(label)
+        .group(label)
         .size(px(size))
         .flex_none()
         .flex()
@@ -226,7 +273,21 @@ impl Palette {
             .rounded(px(6.))
             .hover(|s| s.bg(rgb(self.hover)))
             .active(|s| s.bg(rgb(self.button)))
-            .child(icon(glyph, 14., self.ink).hover(|s| s.text_color(rgb(self.active))))
+            .child(
+                icon(glyph, 14., self.ink).group_hover(label, |s| s.text_color(rgb(self.active))),
+            )
+    }
+
+    pub fn unavailable(
+        &self,
+        label: &'static str,
+        glyph: &'static str,
+        size: f32,
+    ) -> Stateful<Div> {
+        square(label, size)
+            .cursor_default()
+            .opacity(0.35)
+            .child(icon(glyph, 14., self.ink))
     }
 
     pub fn separator(&self) -> Div {
@@ -290,6 +351,7 @@ impl Palette {
             .text_color(rgb(self.bright))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| s.bg(rgba(self.step_hover)).text_color(rgb(self.active)))
+            .active(|s| s.bg(rgb(self.pressed)))
     }
 
     pub fn zoom_stepper(&self, percent: f32, cx: &Context<Reader>) -> Div {
@@ -297,7 +359,10 @@ impl Palette {
             .gap(px(2.))
             .child(
                 self.step("Zoom Out")
-                    .child(icon("Minus", 12., self.dim))
+                    .child(
+                        icon("Minus", 12., self.dim)
+                            .group_hover("Zoom Out", |s| s.text_color(rgb(self.active))),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.zoom_by(-super::ZOOM_STEP, 0.4, window, cx)
                     })),
@@ -323,16 +388,13 @@ impl Palette {
             )
             .child(
                 self.step("Zoom In")
-                    .child(icon("Plus", 12., self.dim))
+                    .child(
+                        icon("Plus", 12., self.dim)
+                            .group_hover("Zoom In", |s| s.text_color(rgb(self.active))),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.zoom_by(super::ZOOM_STEP, 0.4, window, cx)
                     })),
-            )
-            .child(self.divider())
-            .child(
-                self.button("Fit Width", "CornersOut", 24.).on_click(
-                    cx.listener(|this, _, window, cx| this.change_zoom(None, window, cx)),
-                ),
             )
     }
 }
@@ -399,12 +461,24 @@ impl Strip {
                     2.,
                     0.,
                 )])
-            })
-            .with_animation(
-                ("glide", selection.revision),
-                Animation::new(GLIDE).with_easing(ease_out),
-                move |el, t| el.left(px(inset + from + (to - from) * t)),
-            );
+            });
+        let indicator = if let Some(started) = selection.started
+            && started.elapsed() < GLIDE
+        {
+            indicator
+                .with_animation(
+                    ("glide", selection.revision),
+                    Animation::new(GLIDE),
+                    move |el, _| {
+                        let progress =
+                            (started.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.);
+                        el.left(px(inset + from + (to - from) * ease_out(progress)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            indicator.left(px(inset + to)).into_any_element()
+        };
         let strip = if tools {
             div()
                 .flex()
@@ -434,6 +508,10 @@ impl Strip {
                     .enumerate()
                     .map(|(index, (label, glyph))| {
                         let selected = selection.index == index;
+                        let available = match self {
+                            Self::Panel | Self::Layout => index == 0,
+                            Self::Tools { .. } => index <= 1,
+                        };
                         let color = if selected && tools {
                             ON_ACCENT
                         } else if selected {
@@ -451,19 +529,12 @@ impl Strip {
                         square(label, side)
                             .relative()
                             .rounded(px(radius))
-                            .when(tools && !selected, |el| el.hover(|s| s.bg(rgb(ui.hover))))
-                            .when(
-                                match self {
-                                    Self::Panel | Self::Layout => index > 0,
-                                    Self::Tools { .. } => index > 1,
-                                },
-                                |button| button.opacity(0.35),
-                            )
+                            .when(available && !selected, |el| {
+                                el.hover(|s| s.bg(rgb(ui.hover)))
+                            })
+                            .when(!available, |button| button.opacity(0.35).cursor_default())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if match self {
-                                    Self::Panel | Self::Layout => index > 0,
-                                    Self::Tools { .. } => index > 1,
-                                } {
+                                if !available {
                                     return;
                                 }
                                 let state = match self {
@@ -483,8 +554,10 @@ impl Strip {
                                 }
                                 cx.notify();
                             }))
-                            .child(icon(glyph, size, color).hover(|s| {
-                                s.text_color(rgb(if selected && tools {
+                            .child(icon(glyph, size, color).group_hover(label, |s| {
+                                s.text_color(rgb(if !available {
+                                    color
+                                } else if selected && tools {
                                     ON_ACCENT
                                 } else {
                                     ui.active
@@ -495,9 +568,90 @@ impl Strip {
             .when(tools, |el| {
                 el.child(ui.divider().h(px(20.))).child(
                     div()
-                        .w(px(side))
-                        .child(ColorPicker::new(&reader.color_picker).xsmall()),
+                        .size(px(side))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            ColorPicker::new(&reader.color_picker)
+                                .with_size(px(side * 0.75))
+                                .w(px(side))
+                                .h(px(side))
+                                .justify_center()
+                                .icon(
+                                    gpui_component::Icon::empty()
+                                        .path("cinnabar/Palette")
+                                        .text_color(
+                                            reader
+                                                .color_picker
+                                                .read(cx)
+                                                .value()
+                                                .unwrap_or_else(|| rgb(0xffda42).into()),
+                                        ),
+                                ),
+                        ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DARK, GLIDE, LIGHT, Selection, apply_widget_theme, ease_out};
+    use gpui::{px, rgb};
+    use gpui_component::{Theme, ThemeMode};
+    use std::time::Instant;
+
+    #[test]
+    fn restored_selection_does_not_animate_from_the_first_item() {
+        let selection = Selection::new(4);
+        assert_eq!(selection.position_at(Instant::now()), 4.);
+        assert_eq!(selection.from, 4.);
+        assert!(selection.started.is_none());
+    }
+
+    #[test]
+    fn interrupted_selection_continues_from_its_current_position() {
+        let now = Instant::now();
+        let mut selection = Selection::new(0);
+        selection.select_at(3, now);
+        let halfway = now + GLIDE / 2;
+        let position = selection.position_at(halfway);
+        assert!(position > 0. && position < 3.);
+        selection.select_at(1, halfway);
+        assert_eq!(selection.position_at(halfway), position);
+        assert_eq!(selection.position_at(halfway + GLIDE), 1.);
+        assert_eq!(selection.revision, 2);
+        selection.select_at(1, halfway + GLIDE);
+        assert_eq!(selection.revision, 2);
+    }
+
+    #[test]
+    fn selection_easing_is_monotonic_and_bounded() {
+        let mut previous = 0.;
+        for step in 0..=100 {
+            let value = ease_out(step as f32 / 100.);
+            assert!((previous..=1.).contains(&value));
+            previous = value;
+        }
+        assert_eq!(ease_out(0.), 0.);
+        assert_eq!(ease_out(1.), 1.);
+    }
+
+    #[test]
+    fn widget_theme_matches_reader_chrome_in_both_modes() {
+        for (mode, ui) in [(ThemeMode::Dark, &DARK), (ThemeMode::Light, &LIGHT)] {
+            let mut theme = Theme {
+                mode,
+                ..Theme::default()
+            };
+            apply_widget_theme(&mut theme);
+            assert_eq!(theme.font_size, px(12.));
+            assert_eq!(theme.radius, px(6.));
+            assert_eq!(theme.popover, rgb(ui.surface).into());
+            assert_eq!(theme.foreground, rgb(ui.bright).into());
+            assert_eq!(theme.slider_bar, rgb(ui.pick).into());
+            assert_eq!(theme.input, rgb(ui.button).into());
+        }
     }
 }

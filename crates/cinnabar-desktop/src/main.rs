@@ -58,7 +58,7 @@ fn main() {
             mac_input::register_middle_drag();
             gpui_component::init(cx);
             cx.set_global(preferences::Preferences::default());
-            gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+            reader::controls::change_theme(gpui_component::ThemeMode::Dark, None, cx);
             let modifier = if cfg!(target_os = "macos") {
                 "cmd"
             } else {
