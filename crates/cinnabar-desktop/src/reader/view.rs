@@ -110,10 +110,7 @@ impl Render for Reader {
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
                     )
-                    .child(
-                        ui.button("Display Filters", "SlidersHorizontal", 28.)
-                            .opacity(0.35),
-                    )
+                    .child(self.display_button(cx))
                     .child(Strip::Layout.render(
                         self,
                         &[

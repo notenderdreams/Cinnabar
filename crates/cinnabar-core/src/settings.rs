@@ -15,6 +15,18 @@ pub enum Theme {
     Dark,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingTheme {
+    #[default]
+    Default,
+    Invert,
+    Oled,
+    Sepia,
+    Nord,
+    Matrix,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct NativeSettings {
@@ -24,6 +36,11 @@ pub struct NativeSettings {
     pub assistant_open: bool,
     pub zoom: Option<f32>,
     pub highlight_color: u32,
+    pub reading_theme: ReadingTheme,
+    pub brightness: u16,
+    pub contrast: u16,
+    pub grayscale: u16,
+    pub sepia_amount: u16,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -37,6 +54,11 @@ impl Default for NativeSettings {
             assistant_open: true,
             zoom: None,
             highlight_color: 0xffda42c0,
+            reading_theme: ReadingTheme::Default,
+            brightness: 100,
+            contrast: 100,
+            grayscale: 0,
+            sepia_amount: 0,
             extra: BTreeMap::new(),
         }
     }
@@ -54,11 +76,23 @@ impl NativeSettings {
             "assistant_open",
             "zoom",
             "highlight_color",
+            "reading_theme",
+            "brightness",
+            "contrast",
+            "grayscale",
+            "sepia_amount",
         ]
         .iter()
         .any(|key| self.extra.contains_key(*key))
         {
             bail!("Native settings extra fields overlap known fields");
+        }
+        if !(50..=150).contains(&self.brightness)
+            || !(50..=150).contains(&self.contrast)
+            || self.grayscale > 100
+            || self.sepia_amount > 100
+        {
+            bail!("Invalid native reading filter settings");
         }
         if let Some(zoom) = self.zoom {
             if !zoom.is_finite() || !(0.001..=1000.0).contains(&zoom) {
@@ -111,6 +145,30 @@ pub fn save(directory: &Path, settings: &NativeSettings) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reading_filters_round_trip_and_reject_invalid_ranges() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = NativeSettings {
+            reading_theme: ReadingTheme::Nord,
+            brightness: 85,
+            contrast: 125,
+            grayscale: 20,
+            ..Default::default()
+        };
+        save(directory.path(), &settings).unwrap();
+        assert_eq!(load(directory.path()).unwrap(), settings);
+        let original = fs::read(directory.path().join(FILE_NAME)).unwrap();
+        let invalid = NativeSettings {
+            brightness: 151,
+            ..settings
+        };
+        assert!(save(directory.path(), &invalid).is_err());
+        assert_eq!(
+            fs::read(directory.path().join(FILE_NAME)).unwrap(),
+            original
+        );
+    }
 
     #[test]
     fn defaults_and_round_trip() {

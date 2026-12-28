@@ -7,6 +7,8 @@
 use image::{Frame, RgbaImage};
 mod export;
 pub use export::{PageHighlight, export_highlights};
+mod filter;
+pub use filter::{ReadingFilter, ReadingTheme, apply_reading_filter};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -74,10 +76,29 @@ pub fn bitmap_dimensions(w: f64, h: f64, requested_width: u32) -> Result<(u32, u
 
 /// Multiplies RGBA (`0xRRGGBBAA`) highlights over an opaque, top-down BGRA bitmap.
 pub fn multiply_highlights(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    highlights: &[(Vec<SelectionBounds>, u32)],
+) -> Option<Frame> {
+    blend_highlights(pixels, width, height, highlights, false)
+}
+
+pub fn screen_highlights(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    highlights: &[(Vec<SelectionBounds>, u32)],
+) -> Option<Frame> {
+    blend_highlights(pixels, width, height, highlights, true)
+}
+
+fn blend_highlights(
     mut pixels: Vec<u8>,
     width: u32,
     height: u32,
     highlights: &[(Vec<SelectionBounds>, u32)],
+    screen: bool,
 ) -> Option<Frame> {
     let stride = (width as usize).checked_mul(4)?;
     if width == 0 || height == 0 || pixels.len() != stride.checked_mul(height as usize)? {
@@ -99,8 +120,15 @@ pub fn multiply_highlights(
                     let offset = y as usize * stride + x as usize * 4;
                     for (channel, tint) in [b, g, r].into_iter().enumerate() {
                         let value = u32::from(pixels[offset + channel]);
-                        let factor = 255 * (255 - u32::from(a)) + u32::from(a) * u32::from(tint);
-                        pixels[offset + channel] = ((value * factor + 32512) / 65025) as u8;
+                        pixels[offset + channel] = if screen {
+                            (value
+                                + ((255 - value) * u32::from(a) * u32::from(tint) + 32512) / 65025)
+                                as u8
+                        } else {
+                            let factor =
+                                255 * (255 - u32::from(a)) + u32::from(a) * u32::from(tint);
+                            ((value * factor + 32512) / 65025) as u8
+                        };
                     }
                 }
             }
@@ -112,6 +140,25 @@ pub fn multiply_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_highlights_tint_dark_paper_without_obscuring_light_ink() {
+        let rect = SelectionBounds {
+            x: 0.,
+            y: 0.,
+            width: 1.,
+            height: 1.,
+        };
+        let frame = screen_highlights(
+            vec![0, 0, 0, 255, 255, 255, 255, 255],
+            2,
+            1,
+            &[(vec![rect], 0xff000080)],
+        )
+        .unwrap();
+        assert_eq!(frame.buffer().get_pixel(0, 0).0, [0, 0, 128, 255]);
+        assert_eq!(frame.buffer().get_pixel(1, 0).0, [255, 255, 255, 255]);
+    }
 
     #[test]
     fn bitmap_limits_cover_extreme_aspects_and_requests() {

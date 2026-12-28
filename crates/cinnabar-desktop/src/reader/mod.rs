@@ -1,6 +1,7 @@
 mod annotations;
 mod assistant;
 pub(crate) mod controls;
+mod display;
 mod files;
 mod view;
 
@@ -43,6 +44,9 @@ struct PageRender {
 }
 
 pub(crate) struct Reader {
+    display: display::DisplayControls,
+    reading_filter: pdf::ReadingFilter,
+    render_generation: u64,
     annotations: Option<cinnabar_core::annotations::AnnotationDocument>,
     annotation_task: Option<Task<()>>,
     file_task: Option<Task<()>>,
@@ -55,7 +59,7 @@ pub(crate) struct Reader {
     _ai_subscription: Subscription,
     library: Option<crate::library::ReadingSession>,
     progress_task: Option<Task<()>>,
-    release_subscription: Option<Subscription>,
+    _release_subscription: Subscription,
     assistant_open: bool,
     dock_selection: controls::Selection,
     panel_selection: controls::Selection,
@@ -144,6 +148,7 @@ impl Reader {
             .global::<crate::preferences::Preferences>()
             .current
             .clone();
+        let display = display::DisplayControls::new(&settings, window, cx);
         let page_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let ai_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -218,6 +223,9 @@ impl Reader {
             });
         });
         Self {
+            display,
+            reading_filter: display::reading_filter(&settings),
+            render_generation: 0,
             annotations: None,
             annotation_task: None,
             file_task: None,
@@ -230,7 +238,14 @@ impl Reader {
             _ai_subscription: ai_subscription,
             library: None,
             progress_task: None,
-            release_subscription: None,
+            _release_subscription: cx.on_release(|this, cx| {
+                if let Some(session) = &this.library
+                    && let Err(error) = session.save()
+                {
+                    eprintln!("Could not save reading position: {error}");
+                }
+                this.save_preferences(cx);
+            }),
             assistant_open: settings.assistant_open,
             dock_selection: controls::Selection::new(0),
             panel_selection: controls::Selection::new(0),
@@ -289,13 +304,6 @@ impl Reader {
             document.id.clone(),
             document.last_read_page.unwrap_or(1),
         ));
-        self.release_subscription = Some(cx.on_release(|this, _| {
-            if let Some(session) = &this.library
-                && let Err(error) = session.save()
-            {
-                eprintln!("Could not save reading position: {error}");
-            }
-        }));
         self.go(document.last_read_page.unwrap_or(1) as usize, window, cx);
         if let Some(error) = cx.global::<crate::preferences::Preferences>().error.clone() {
             self.error = Some(error);
@@ -419,7 +427,7 @@ impl Reader {
         cx.notify();
     }
 
-    fn save_preferences(&mut self, cx: &mut Context<Self>) {
+    fn save_preferences(&mut self, cx: &mut App) {
         let dark = gpui_component::Theme::global(cx).is_dark();
         if let Err(error) = crate::preferences::Preferences::update(cx, |settings| {
             settings.theme = if dark {
@@ -504,12 +512,19 @@ impl Reader {
         render.pixel_width = pixel_width;
         render.error = None;
         let path = self.path.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { Document::render_file(&path, page, pixel_width) });
+        let filter = self.reading_filter;
+        let generation = self.render_generation;
+        let work = cx.background_executor().spawn(async move {
+            let mut frame = Document::render_file(&path, page, pixel_width)?;
+            pdf::apply_reading_filter(frame.buffer_mut().as_mut(), filter)?;
+            Ok::<_, String>(frame)
+        });
         render.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if this.render_generation != generation {
+                    return;
+                }
                 let Some(render) = this
                     .renders
                     .get_mut(&page)
@@ -588,7 +603,18 @@ impl Reader {
             && let Some(bytes) = base.as_bytes(0)
         {
             let size = base.size(0);
-            render.composited = pdf::multiply_highlights(
+            let blend = if matches!(
+                self.reading_filter.theme,
+                pdf::ReadingTheme::Invert
+                    | pdf::ReadingTheme::Oled
+                    | pdf::ReadingTheme::Nord
+                    | pdf::ReadingTheme::Matrix
+            ) {
+                pdf::screen_highlights
+            } else {
+                pdf::multiply_highlights
+            };
+            render.composited = blend(
                 bytes.to_vec(),
                 size.width.into(),
                 size.height.into(),
