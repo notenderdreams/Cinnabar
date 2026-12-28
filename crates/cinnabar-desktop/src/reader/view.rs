@@ -340,8 +340,21 @@ impl Render for Reader {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .overflow_x_scroll()
+            .overflow_hidden()
             .track_scroll(&self.horizontal_scroll)
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                // The virtual list handles vertical scrolling. Only pan for horizontal input.
+                if delta.x.abs() > delta.y.abs() {
+                    let scroll = &this.horizontal_scroll;
+                    let current = scroll.offset().x;
+                    let next = (current + delta.x).clamp(-scroll.max_offset().width, px(0.));
+                    if next != current {
+                        scroll.set_offset(point(next, px(0.)));
+                        cx.notify();
+                    }
+                }
+            }))
             .child(
                 list(self.page_list.clone(), move |index, window, cx| {
                     reader.update(cx, |this, cx| this.page_element(index + 1, window, cx))
