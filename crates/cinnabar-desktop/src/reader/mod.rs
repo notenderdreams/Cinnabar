@@ -1,0 +1,560 @@
+mod assistant;
+pub(crate) mod controls;
+mod view;
+
+use crate::*;
+use cinnabar_pdf as pdf;
+use gpui::prelude::*;
+use gpui_component::{
+    Sizable,
+    color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
+    input::{Input, InputEvent, InputState},
+};
+use pdf::{Document, SelectionBounds};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const SIDEBAR_WIDTH: f32 = 286.;
+const PAGE_PADDING: f32 = 20.;
+const MAX_CACHED_PAGES: usize = 12;
+const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
+
+type Highlight = (Vec<SelectionBounds>, u32);
+
+struct CompositedPage {
+    highlights: Vec<Highlight>,
+    image: Arc<RenderImage>,
+}
+
+struct PageRender {
+    pixel_width: u32,
+    last_used: u64,
+    image: Option<Arc<RenderImage>>,
+    composited: Option<CompositedPage>,
+    error: Option<String>,
+    task: Option<Task<()>>,
+}
+
+pub(crate) struct Reader {
+    assistant_open: bool,
+    dock_selection: controls::Selection,
+    panel_selection: controls::Selection,
+    sidebar_open: bool,
+    layout_selection: controls::Selection,
+    path: PathBuf,
+    document: Document,
+    page: usize,
+    zoom: Option<f32>,
+    dimensions: Vec<(f32, f32)>,
+    widest_page: f32,
+    renders: HashMap<usize, PageRender>,
+    render_clock: u64,
+    error: Option<String>,
+    page_list: ListState,
+    horizontal_scroll: ScrollHandle,
+    pages_scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    page_input: Entity<InputState>,
+    color_picker: Entity<ColorPickerState>,
+    highlight_color: Option<u32>,
+    drag_start: Option<(usize, (f32, f32))>,
+    live_selection: Vec<SelectionBounds>,
+    highlights: HashMap<usize, Vec<Highlight>>,
+    _subscription: Subscription,
+    _color_subscription: Subscription,
+}
+
+impl Reader {
+    fn trim_cache(&mut self, cx: &mut Context<Self>) {
+        loop {
+            let bytes: usize = self
+                .renders
+                .values()
+                .map(|render| {
+                    render
+                        .image
+                        .iter()
+                        .chain(render.composited.iter().map(|page| &page.image))
+                        .filter_map(|image| image.as_bytes(0).map(<[u8]>::len))
+                        .sum::<usize>()
+                })
+                .sum();
+            if bytes <= MAX_CACHE_BYTES {
+                break;
+            }
+            let oldest = self
+                .renders
+                .iter()
+                .filter(|(page, _)| **page != self.page)
+                .min_by_key(|(_, render)| render.last_used)
+                .map(|(page, _)| *page);
+            let Some(render) = oldest.and_then(|page| self.renders.remove(&page)) else {
+                break;
+            };
+            for image in render
+                .image
+                .into_iter()
+                .chain(render.composited.map(|page| page.image))
+            {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+
+    pub(crate) fn release_images(&mut self, window: &mut Window) {
+        for (_, render) in self.renders.drain() {
+            for image in render
+                .image
+                .into_iter()
+                .chain(render.composited.map(|page| page.image))
+            {
+                let _ = window.drop_image(image);
+            }
+        }
+    }
+
+    pub(crate) fn new(
+        path: PathBuf,
+        document: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let page_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
+        let subscription = cx.subscribe_in(&page_input, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let value = this.page_input.read(cx).value();
+                match value.trim().parse::<usize>() {
+                    Ok(page) if (1..=this.document.page_count).contains(&page) => {
+                        this.go(page, window, cx);
+                        this.focus.focus(window);
+                    }
+                    _ => {
+                        this.error = Some(format!(
+                            "Enter a page from 1 to {}.",
+                            this.document.page_count
+                        ));
+                        cx.notify();
+                    }
+                }
+            }
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window);
+        let color_picker = cx.new(|cx| ColorPickerState::new(window, cx));
+        color_picker.update(cx, |picker, cx| picker.set_value(rgb(0xffa657), window, cx));
+        let color_subscription = cx.subscribe_in(
+            &color_picker,
+            window,
+            |this, _, event: &ColorPickerEvent, window, cx| {
+                let ColorPickerEvent::Change(color) = event;
+                let color = if this.dock_selection.index == 1 {
+                    color.map(Self::custom_highlight)
+                } else {
+                    None
+                };
+                this.set_highlight_color(color, cx);
+                this.focus.focus(window);
+            },
+        );
+        let dimensions: Vec<_> = (1..=document.page_count)
+            .map(|page| {
+                let (w, h) = document.dimensions(page).unwrap_or((612., 792.));
+                (w as f32, h as f32)
+            })
+            .collect();
+        let widest_page = dimensions.iter().map(|&(w, _)| w).fold(0., f32::max);
+        let page_list = ListState::new(document.page_count, ListAlignment::Top, px(240.));
+        let reader = cx.entity().downgrade();
+        page_list.set_scroll_handler(move |_, window, cx| {
+            let reader = reader.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = reader.update(cx, |this, cx| {
+                    let page = (this.page_list.logical_scroll_top().item_ix + 1)
+                        .min(this.document.page_count);
+                    if page != this.page {
+                        this.set_current_page(page, window, cx);
+                    }
+                });
+            });
+        });
+        Self {
+            assistant_open: true,
+            dock_selection: controls::Selection::new(0),
+            panel_selection: controls::Selection::new(0),
+            sidebar_open: true,
+            layout_selection: controls::Selection::new(0),
+            path,
+            document,
+            page: 1,
+            zoom: None,
+            dimensions,
+            widest_page,
+            renders: HashMap::new(),
+            render_clock: 0,
+            error: None,
+            page_list,
+            horizontal_scroll: ScrollHandle::new(),
+            pages_scroll: UniformListScrollHandle::new(),
+            focus,
+            page_input,
+            color_picker,
+            highlight_color: None,
+            drag_start: None,
+            live_selection: Vec::new(),
+            highlights: HashMap::new(),
+            _subscription: subscription,
+            _color_subscription: color_subscription,
+        }
+    }
+
+    fn custom_highlight(color: Hsla) -> u32 {
+        (u32::from(Rgba::from(color)) & 0xffffff00) | 0xc0
+    }
+
+    fn set_highlight_color(&mut self, color: Option<u32>, cx: &mut Context<Self>) {
+        self.highlight_color = color;
+        self.drag_start = None;
+        self.live_selection.clear();
+        cx.notify();
+    }
+
+    fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+        (
+            ((position.x - bounds.origin.x) / bounds.size.width).clamp(0., 1.),
+            ((position.y - bounds.origin.y) / bounds.size.height).clamp(0., 1.),
+        )
+    }
+
+    fn update_live_selection(
+        &mut self,
+        page: usize,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) {
+        let Some((_, start)) = self.drag_start.filter(|(drag_page, _)| *drag_page == page) else {
+            return;
+        };
+        let end = Self::page_point(bounds, position);
+        let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
+        let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
+        self.live_selection = if dx.max(dy) >= 3. {
+            self.document.selection_bounds(page, start, end)
+        } else {
+            Vec::new()
+        };
+    }
+
+    fn finish_selection(
+        &mut self,
+        page: usize,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .drag_start
+            .is_some_and(|(drag_page, _)| drag_page == page)
+        {
+            return;
+        }
+        self.update_live_selection(page, bounds, position);
+        self.drag_start = None;
+        let selection = std::mem::take(&mut self.live_selection);
+        if let Some(color) = self.highlight_color.filter(|_| !selection.is_empty()) {
+            self.highlights
+                .entry(page)
+                .or_default()
+                .push((selection, color));
+        }
+        cx.notify();
+    }
+
+    fn set_current_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.pages_scroll
+            .scroll_to_item(page - 1, ScrollStrategy::Center);
+        self.error = None;
+        self.page_input.update(cx, |input, cx| {
+            input.set_value(page.to_string(), window, cx)
+        });
+        cx.notify();
+    }
+
+    fn go(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let page = page.clamp(1, self.document.page_count);
+        self.page_list.scroll_to(ListOffset {
+            item_ix: page - 1,
+            offset_in_item: px(0.),
+        });
+        self.drag_start = None;
+        self.live_selection.clear();
+        self.set_current_page(page, window, cx);
+    }
+
+    fn change_zoom(&mut self, zoom: Option<f32>, window: &Window, cx: &mut Context<Self>) {
+        let mut anchor = self.page_list.logical_scroll_top();
+        anchor.item_ix = anchor.item_ix.min(self.dimensions.len() - 1);
+        let (w, h) = self.dimensions[anchor.item_ix];
+        let fit = self.available_width(window) / w;
+        let old_height = h * self.zoom.unwrap_or(fit) + PAGE_PADDING;
+        let new_height = h * zoom.unwrap_or(fit) + PAGE_PADDING;
+        anchor.offset_in_item *= new_height / old_height;
+        self.zoom = zoom;
+        self.page_list.reset(self.document.page_count);
+        self.page_list.scroll_to(anchor);
+        if zoom.is_none() {
+            self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        cx.notify();
+    }
+
+    fn zoom_by(&mut self, delta: f32, window: &Window, cx: &mut Context<Self>) {
+        let width = self.dimensions[self.page - 1].0;
+        let fit = self.available_width(window) / width;
+        let current = self.zoom.unwrap_or(fit);
+        let next = (current * (1. + delta).exp()).clamp(0.1_f32.min(fit), 9_f32.max(fit));
+        self.change_zoom(Some(next), window, cx);
+    }
+
+    fn available_width(&self, window: &Window) -> f32 {
+        (f32::from(window.viewport_size().width) - self.panel_widths(window) - 2. * PAGE_PADDING)
+            .max(1.)
+    }
+
+    fn request_render(
+        &mut self,
+        page: usize,
+        pixel_width: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.render_clock += 1;
+        if !self.renders.contains_key(&page)
+            && self.renders.len() >= MAX_CACHED_PAGES
+            && let Some(oldest) = self
+                .renders
+                .iter()
+                .min_by_key(|(_, render)| render.last_used)
+                .map(|(&page, _)| page)
+            && let Some(render) = self.renders.remove(&oldest)
+        {
+            for image in render
+                .image
+                .into_iter()
+                .chain(render.composited.map(|page| page.image))
+            {
+                let _ = window.drop_image(image);
+            }
+        }
+        let render = self.renders.entry(page).or_insert(PageRender {
+            pixel_width: 0,
+            last_used: 0,
+            image: None,
+            composited: None,
+            error: None,
+            task: None,
+        });
+        render.last_used = self.render_clock;
+        if render.pixel_width == pixel_width {
+            return;
+        }
+        render.pixel_width = pixel_width;
+        render.error = None;
+        let path = self.path.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { Document::render_file(&path, page, pixel_width) });
+        render.task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(render) = this
+                    .renders
+                    .get_mut(&page)
+                    .filter(|render| render.pixel_width == pixel_width)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(frame) => {
+                        let image = Arc::new(RenderImage::new(vec![frame]));
+                        for old in render
+                            .image
+                            .replace(image)
+                            .into_iter()
+                            .chain(render.composited.take().map(|page| page.image))
+                        {
+                            cx.drop_image(old, None);
+                        }
+                    }
+                    Err(error) => render.error = Some(error),
+                }
+                this.trim_cache(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn page_element(
+        &mut self,
+        page: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (w, h) = self.dimensions[page - 1];
+        let available = self.available_width(window);
+        let width = self.zoom.map_or(available, |zoom| w * zoom);
+        let height = width * (h / w);
+        let width_at_display_scale = width * window.scale_factor();
+        // Bound each cached page to four million pixels, including portrait pages at high zoom.
+        let max_width = (4_000_000. * w / h).sqrt().min(4096.);
+        self.request_render(
+            page,
+            width_at_display_scale.min(max_width).round().max(1.) as u32,
+            window,
+            cx,
+        );
+        let render = &self.renders[&page];
+        let status = render
+            .error
+            .clone()
+            .unwrap_or_else(|| "Rendering page…".into());
+        let mut overlays = self.highlights.get(&page).cloned().unwrap_or_default();
+        if self
+            .drag_start
+            .is_some_and(|(drag_page, _)| drag_page == page)
+            && let Some(color) = self.highlight_color
+            && !self.live_selection.is_empty()
+        {
+            overlays.push((self.live_selection.clone(), color));
+        }
+        let render = self
+            .renders
+            .get_mut(&page)
+            .expect("page render was requested");
+        if render
+            .composited
+            .as_ref()
+            .is_some_and(|frame| frame.highlights != overlays)
+            && let Some(old) = render.composited.take()
+        {
+            let _ = window.drop_image(old.image);
+        }
+        if !overlays.is_empty()
+            && render.composited.is_none()
+            && let Some(base) = &render.image
+            && let Some(bytes) = base.as_bytes(0)
+        {
+            let size = base.size(0);
+            render.composited = pdf::multiply_highlights(
+                bytes.to_vec(),
+                size.width.into(),
+                size.height.into(),
+                &overlays,
+            )
+            .map(|frame| CompositedPage {
+                highlights: overlays,
+                image: Arc::new(RenderImage::new(vec![frame])),
+            });
+        }
+        let image = render
+            .composited
+            .as_ref()
+            .map(|frame| frame.image.clone())
+            .or_else(|| render.image.clone());
+        let measured = Rc::new(Cell::new(None));
+        let down_bounds = measured.clone();
+        let move_bounds = measured.clone();
+        let up_bounds = measured.clone();
+        let out_bounds = measured.clone();
+        div()
+            .id(("page-row", page))
+            .pt(px(PAGE_PADDING))
+            .w(px(width.max(available) + 2. * PAGE_PADDING))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id(("pdf-page", page))
+                    .w(px(width))
+                    .h(px(height))
+                    .relative()
+                    .flex_none()
+                    .overflow_hidden()
+                    .bg(rgb(0xffffff))
+                    .shadow(view::paper_shadows())
+                    .when(image.is_some() && self.highlight_color.is_some(), |el| {
+                        el.cursor(CursorStyle::IBeam)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                                    if let Some(bounds) = down_bounds.get() {
+                                        this.drag_start =
+                                            Some((page, Self::page_point(bounds, event.position)));
+                                        this.live_selection.clear();
+                                    }
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                move |this, event: &MouseMoveEvent, _, cx| {
+                                    if this
+                                        .drag_start
+                                        .is_some_and(|(drag_page, _)| drag_page == page)
+                                    {
+                                        if event.dragging() {
+                                            if let Some(bounds) = move_bounds.get() {
+                                                this.update_live_selection(
+                                                    page,
+                                                    bounds,
+                                                    event.position,
+                                                );
+                                            }
+                                        } else {
+                                            this.drag_start = None;
+                                            this.live_selection.clear();
+                                        }
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                                    if let Some(bounds) = up_bounds.get() {
+                                        this.finish_selection(page, bounds, event.position, cx);
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                                    if let Some(bounds) = out_bounds.get() {
+                                        this.finish_selection(page, bounds, event.position, cx);
+                                    }
+                                }),
+                            )
+                    })
+                    .when(image.is_none(), |el| {
+                        el.child(div().p_6().text_color(rgb(0x555555)).child(status))
+                    })
+                    .when_some(image, |el, image| {
+                        el.child(img(image).size_full().object_fit(ObjectFit::Fill))
+                    })
+                    .child(
+                        canvas(
+                            move |bounds, _, _| measured.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    ),
+            )
+            .into_any_element()
+    }
+}

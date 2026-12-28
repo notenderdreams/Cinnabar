@@ -1,0 +1,5 @@
+[workspace]
+members = ["crates/cinnabar-desktop", "crates/cinnabar-pdf"]
+default-members = ["crates/cinnabar-desktop"]
+exclude = ["src-tauri"]
+resolver = "2"
