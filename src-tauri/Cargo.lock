@@ -645,13 +645,12 @@ dependencies = [
  "anyhow",
  "arboard",
  "base64 0.22.1",
+ "cinnabar-core",
  "image",
  "log",
  "lopdf",
  "muda",
  "rfd",
- "rusqlite",
- "rusqlite_migration",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -662,6 +661,22 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-mcp-bridge",
  "tauri-specta",
+ "uuid",
+]
+
+[[package]]
+name = "cinnabar-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "log",
+ "lopdf",
+ "rusqlite",
+ "rusqlite_migration",
+ "serde",
+ "serde_json",
+ "specta",
  "tokio",
  "uuid",
 ]
