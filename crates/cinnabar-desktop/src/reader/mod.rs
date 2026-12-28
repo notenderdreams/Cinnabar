@@ -41,6 +41,13 @@ struct PageRender {
 }
 
 pub(crate) struct Reader {
+    ai_input: Entity<InputState>,
+    ai_messages: Vec<assistant::ChatMessage>,
+    ai_error: Option<String>,
+    ai_job: Option<crate::ai::AiJob>,
+    ai_task: Option<Task<()>>,
+    ai_scroll: ScrollHandle,
+    _ai_subscription: Subscription,
     library: Option<crate::library::ReadingSession>,
     progress_task: Option<Task<()>>,
     release_subscription: Option<Subscription>,
@@ -128,6 +135,16 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> Self {
         let page_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
+        let ai_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .multi_line(true)
+                .placeholder("Ask about the current page…")
+        });
+        let ai_subscription = cx.subscribe_in(&ai_input, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter { secondary: true } = event {
+                this.send_ai(window, cx);
+            }
+        });
         let subscription = cx.subscribe_in(&page_input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 let value = this.page_input.read(cx).value();
@@ -186,6 +203,13 @@ impl Reader {
             });
         });
         Self {
+            ai_input,
+            ai_messages: Vec::new(),
+            ai_error: None,
+            ai_job: None,
+            ai_task: None,
+            ai_scroll: ScrollHandle::new(),
+            _ai_subscription: ai_subscription,
             library: None,
             progress_task: None,
             release_subscription: None,

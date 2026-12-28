@@ -918,11 +918,16 @@ dependencies = [
 name = "cinnabar-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cinnabar-core",
  "cinnabar-pdf",
  "dirs 5.0.1",
  "gpui",
  "gpui-component",
+ "image",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

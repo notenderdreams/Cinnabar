@@ -1,3 +1,4 @@
+mod ai;
 mod library;
 mod reader;
 mod ui;

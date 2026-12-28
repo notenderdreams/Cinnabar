@@ -28,7 +28,7 @@ impl Render for Reader {
 
         let assistant = self
             .assistant_open
-            .then(|| self.assistant_panel(name.clone(), cx));
+            .then(|| self.assistant_panel(name.clone(), window, cx));
         let compact = f32::from(window.viewport_size().width) < 940.;
         let header = div()
             .h(px(40.))
