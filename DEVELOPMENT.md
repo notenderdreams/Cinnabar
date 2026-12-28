@@ -6,10 +6,10 @@ This document covers local setup, tooling, architecture, and contribution guidel
 
 ## Tech Stack
 
-- **Runtime & Package Manager**: [Bun](https://bun.sh)
-- **Desktop Framework**: [Tauri v2](https://tauri.app) (Rust)
-- **Frontend**: React 19, TypeScript, [Vite](https://vitejs.dev), [Tailwind CSS v4](https://tailwindcss.com)
-- **PDF Engine & Rendering**: [PDF.js](https://mozilla.github.io/pdf.js/) & [pdf-lib](https://pdf-lib.js.org/)
+- **Native desktop port**: Rust, [GPUI](https://www.gpui.rs/), PDFKit on macOS, and PDFium on Windows/Linux.
+- **Existing desktop application**: [Tauri v2](https://tauri.app), React 19, TypeScript, [Vite](https://vitejs.dev), and [Tailwind CSS v4](https://tailwindcss.com).
+- **Tauri runtime & package manager**: [Bun](https://bun.sh).
+- **Tauri PDF engine & rendering**: [PDF.js](https://mozilla.github.io/pdf.js/) and [pdf-lib](https://pdf-lib.js.org/).
 - **Math & Markdown Rendering**: [KaTeX](https://katex.org/), `react-markdown`, `remark-math`, `rehype-katex`
 - **Icons**: [Lucide React](https://lucide.dev)
 
@@ -34,7 +34,37 @@ Before getting started, make sure you have installed:
 
 ---
 
-## Getting Started
+## Native GPUI workspace
+
+The root Cargo workspace contains `cinnabar-desktop` (the GPUI application), `cinnabar-pdf` (native PDF backends), and `cinnabar-core` (shared library and AI logic). It excludes `src-tauri`, which remains a separate Cargo project. Install a Rust toolchain that supports edition 2024 and the platform build tools required by GPUI.
+
+```bash
+cargo run -p cinnabar-desktop
+cargo run -p cinnabar-desktop -- "/path/to/document.pdf"
+cargo run -p cinnabar-desktop -- --help
+```
+
+macOS uses system PDFKit for the reader. Windows and Linux require a compatible external PDFium shared library: set `PDFIUM_LIBRARY_PATH` to its full path, place it beside the executable, or make it available through the system library loader. PDFium is not bundled by these commands. The ignored PDFium-specific tests also require the runtime on macOS.
+
+The native library stores `library.sqlite3` under the platform data directory in `com.cinnabar.desktop`, matching the existing Tauri library location. Set `CINNABAR_DATA_DIR` to a separate directory to isolate development or smoke tests from your real library; the override is the directory containing the database, not the database filename. The library database is shared, but Tauri webview localStorage and IndexedDB are not automatically migrated.
+
+The port is staged, not feature-parity: it opens and reopens PDFs and restores reading position, but native highlights are temporary and switching documents requires confirmation before discarding them. Notebook editing, persistent annotations, PDF export, and settings remain unported.
+
+The native assistant uses a locally installed, authenticated Codex CLI. It sends an image and bounded text from the active page, includes recent conversation context, and displays Markdown replies. Suggested prompts, the send/cancel button, and new chat are wired; chat sessions are temporary, and attachments and notebook actions are not implemented. Mock CLI tests verify stdin, restricted arguments, cancellation, and temporary-file cleanup; a live provider request has not been verified. Test native workflows with an isolated data directory and avoid live AI requests unless deliberately authorized.
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+# With an external PDFium runtime, also run its ignored tests:
+PDFIUM_LIBRARY_PATH="/path/to/pdfium-library" cargo test -p cinnabar-pdf -- --ignored
+```
+
+These checks do not replace manual testing on each desktop platform. Native release packaging and full application parity remain work in progress.
+
+---
+
+## Existing Tauri application
 
 ### 1. Install Dependencies
 
@@ -122,7 +152,7 @@ git diff --check
 bun run build:frontend
 ```
 
-### Native Desktop Application
+### Tauri Desktop Application
 
 ```bash
 bun run build
@@ -150,15 +180,17 @@ The compiled platform-native installer/executable will be placed in `src-tauri/t
 │   ├── utils/tauri/      # Capability modules with native calls
 │   ├── App.tsx           # Main application entry
 │   └── index.css         # Design system tokens and styles
+├── crates/
+│   ├── cinnabar-desktop/ # GPUI workspace, library, and reader
+│   ├── cinnabar-pdf/     # PDFKit and PDFium backends
+│   └── cinnabar-core/    # Shared AI and library modules
 ├── src-tauri/
 │   ├── src/app.rs        # Tauri setup and binding generation
 │   ├── src/app/menu.rs   # Native menu definitions
 │   ├── src/commands/     # Tauri command adapters and their single registration point
-│   ├── src/ai/           # Providers, protocol, runner, workspace cleanup, data types
 │   ├── src/documents/    # File IO, scan limits, document data types
 │   ├── src/pdf/          # PDF mutations and fingerprinting
 │   ├── src/media.rs      # Image compression and encoding
-│   ├── src/library/      # Library state, database setup, migrations, queries, scanner
 │   ├── src/platform.rs  # Shared desktop environment helpers
 │   ├── src/shortcuts/    # Shortcut definitions and dispatch
 │   ├── src/lib.rs        # Small native library entry point
@@ -170,7 +202,7 @@ The compiled platform-native installer/executable will be placed in `src-tauri/t
 
 ### Native Tauri Bridge
 
-All desktop-specific operations (file dialogs, folder scanning, file reading/writing, clipboard access, external URL opening) must route through [`src/utils/tauriBridge.ts`](src/utils/tauriBridge.ts). Cinnabar runs only inside Tauri; use native file dialogs, clipboard access, window operations, and URL opening.
+In the Tauri frontend, desktop-specific operations (file dialogs, folder scanning, file reading/writing, clipboard access, external URL opening) must route through [`src/utils/tauriBridge.ts`](src/utils/tauriBridge.ts). Use native file dialogs, clipboard access, window operations, and URL opening. The GPUI application uses Rust modules directly and does not use this bridge.
 
 The bridge re-exports capability modules in `src/utils/tauri/`. UI and domain callers use the public bridge; capability modules share native result handling without importing the public bridge back into themselves. Domain types live in `src/lib/types/`; avoid adding compatibility re-exports in unrelated folders.
 

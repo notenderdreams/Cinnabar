@@ -7,6 +7,9 @@ install:
 run:
     bun run dev
 
+run-native:
+    cargo run -p cinnabar-desktop
+
 run-frontend:
     bun run dev:frontend
 
@@ -19,6 +22,11 @@ build-frontend:
 check:
     bun run check
     bun run check:rust
+
+check-native:
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
 
 format:
     bun run format
