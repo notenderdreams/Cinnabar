@@ -24,6 +24,7 @@ use std::{
 
 const SIDEBAR_WIDTH: f32 = 286.;
 const PAGE_PADDING: f32 = 20.;
+const END_OF_DOCUMENT_PADDING: f32 = 80.;
 const ZOOM_STEP: f32 = 0.15;
 const MAX_ZOOM: f32 = 9.;
 const MAX_CACHED_PAGES: usize = 12;
@@ -43,6 +44,11 @@ struct PageRender {
     composited: Option<CompositedPage>,
     error: Option<String>,
     task: Option<Task<()>>,
+}
+
+struct PanDrag {
+    button: MouseButton,
+    position: Point<Pixels>,
 }
 
 pub(crate) struct Reader {
@@ -81,6 +87,10 @@ pub(crate) struct Reader {
     error: Option<String>,
     page_list: ListState,
     horizontal_scroll: ScrollHandle,
+    horizontal_overflow: Option<f32>,
+    pan_drag: Option<PanDrag>,
+    pan_space_held: bool,
+    _window_activation: Subscription,
     pages_scroll: UniformListScrollHandle,
     focus: FocusHandle,
     page_input: Entity<InputState>,
@@ -271,6 +281,16 @@ impl Reader {
             error: cx.global::<crate::preferences::Preferences>().error.clone(),
             page_list,
             horizontal_scroll: ScrollHandle::new(),
+            horizontal_overflow: None,
+            pan_drag: None,
+            pan_space_held: false,
+            _window_activation: cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.pan_drag = None;
+                    this.pan_space_held = false;
+                    cx.notify();
+                }
+            }),
             pages_scroll: UniformListScrollHandle::new(),
             focus,
             page_input,
@@ -419,13 +439,18 @@ impl Reader {
     }
 
     fn change_zoom(&mut self, zoom: Option<f32>, window: &Window, cx: &mut Context<Self>) {
+        let available = self.available_width(window);
+        let viewport_width = available + 2. * PAGE_PADDING;
+        let new_overflow = self.canvas_width(available, zoom) - viewport_width;
         if self.zoom == zoom {
+            if zoom.is_none() {
+                self.set_horizontal_pan(0., new_overflow);
+                cx.notify();
+            }
             return;
         }
-        let available = self.available_width(window);
         let viewport = self.horizontal_scroll.bounds().size;
         let center_y = f32::from(viewport.height) * 0.5;
-        let center_x = (available + 2. * PAGE_PADDING) * 0.5;
         let page_scale =
             |index: usize, zoom: Option<f32>| zoom.unwrap_or(available / self.dimensions[index].0);
         let row_height = |index: usize, zoom: Option<f32>| {
@@ -448,13 +473,9 @@ impl Reader {
             offset += row_height(index, zoom);
         }
 
-        let old_strip = self
-            .zoom
-            .map_or(available, |z| (self.widest_page * z).max(available));
-        let new_strip = zoom.map_or(available, |z| (self.widest_page * z).max(available));
-        let old_x = f32::from(self.horizontal_scroll.offset().x);
-        let anchored_x = (center_x - old_x - PAGE_PADDING - old_strip * 0.5) * ratio;
-        let next_x = center_x - PAGE_PADDING - new_strip * 0.5 - anchored_x;
+        let old_overflow = self.canvas_width(available, self.zoom) - viewport_width;
+        let old_pan = f32::from(self.horizontal_scroll.offset().x) + old_overflow * 0.5;
+        let new_pan = if zoom.is_none() { 0. } else { old_pan * ratio };
         self.zoom = zoom;
         self.save_preferences(cx);
         self.page_list.reset(self.document.page_count);
@@ -462,8 +483,7 @@ impl Reader {
             item_ix: index,
             offset_in_item: px(offset.max(0.)),
         });
-        self.horizontal_scroll
-            .set_offset(point(px(next_x.clamp(available - new_strip, 0.)), px(0.)));
+        self.set_horizontal_pan(new_pan, new_overflow);
         cx.notify();
     }
 
@@ -522,6 +542,82 @@ impl Reader {
     fn available_width(&self, window: &Window) -> f32 {
         (f32::from(window.viewport_size().width) - self.panel_widths(window) - 2. * PAGE_PADDING)
             .max(1.)
+    }
+
+    fn canvas_width(&self, available: f32, zoom: Option<f32>) -> f32 {
+        let viewport_width = available + 2. * PAGE_PADDING;
+        let strip = zoom.map_or(available, |z| (self.widest_page * z).max(available));
+        // Match the React canvas gutter on each side of the centered page stack.
+        strip + 2. * PAGE_PADDING + 1.2 * viewport_width
+    }
+
+    fn set_horizontal_pan(&mut self, pan: f32, overflow: f32) {
+        self.horizontal_overflow = Some(overflow);
+        self.horizontal_scroll.set_offset(point(
+            px((pan - overflow * 0.5).clamp(-overflow, 0.)),
+            px(0.),
+        ));
+    }
+
+    fn sync_horizontal_canvas(&mut self, overflow: f32) {
+        if self.horizontal_overflow != Some(overflow) {
+            let pan = self.horizontal_overflow.map_or(0., |before| {
+                f32::from(self.horizontal_scroll.offset().x) + before * 0.5
+            });
+            self.set_horizontal_pan(pan, overflow);
+        }
+    }
+
+    fn pan_cursor(&self, window: &Window) -> Option<CursorStyle> {
+        if self.pan_drag.is_some() {
+            Some(CursorStyle::ClosedHand)
+        } else if self.pan_space_held && self.focus.is_focused(window) {
+            Some(CursorStyle::OpenHand)
+        } else {
+            None
+        }
+    }
+
+    fn start_pan(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pan_drag.is_some() {
+            return;
+        }
+        self.focus.focus(window);
+        self.drag_start = None;
+        self.live_selection.clear();
+        self.pan_drag = Some(PanDrag {
+            button: event.button,
+            position: event.position,
+        });
+        cx.notify();
+    }
+
+    fn pan_to(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.pan_drag else {
+            return;
+        };
+        if event.pressed_button != Some(drag.button) {
+            self.pan_drag = None;
+            cx.notify();
+            return;
+        }
+        let delta = event.position - drag.position;
+        drag.position = event.position;
+        let scroll = &self.horizontal_scroll;
+        let x = (scroll.offset().x + delta.x).clamp(-scroll.max_offset().width, px(0.));
+        scroll.set_offset(point(x, px(0.)));
+
+        if !delta.y.is_zero() {
+            let top = -self.page_list.scroll_px_offset_for_scrollbar().y;
+            self.page_list
+                .set_offset_from_scrollbar(point(px(0.), -(top - delta.y).max(px(0.))));
+            let page =
+                (self.page_list.logical_scroll_top().item_ix + 1).min(self.document.page_count);
+            if page != self.page {
+                self.set_current_page(page, window, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn request_render(
@@ -682,6 +778,7 @@ impl Reader {
             .as_ref()
             .map(|frame| frame.image.clone())
             .or_else(|| render.image.clone());
+        let image_ready = image.is_some();
         let measured = Rc::new(Cell::new(None));
         let down_bounds = measured.clone();
         let move_bounds = measured.clone();
@@ -690,9 +787,7 @@ impl Reader {
         div()
             .id(("page-row", page))
             .pt(px(PAGE_PADDING))
-            .w(px(self.zoom.map_or(available, |zoom| {
-                (self.widest_page * zoom).max(available)
-            }) + 2. * PAGE_PADDING))
+            .w(px(self.canvas_width(available, self.zoom)))
             .flex()
             .justify_center()
             .child(
@@ -704,19 +799,29 @@ impl Reader {
                     .flex_none()
                     .overflow_hidden()
                     .bg(rgb(0xffffff))
+                    .cursor(CursorStyle::Arrow)
                     .shadow(view::paper_shadows())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            if this.pan_space_held && this.focus.is_focused(window) {
+                                this.start_pan(event, window, cx);
+                            } else {
+                                this.focus.focus(window);
+                                if image_ready
+                                    && this.highlight_color.is_some()
+                                    && let Some(bounds) = down_bounds.get()
+                                {
+                                    this.drag_start =
+                                        Some((page, Self::page_point(bounds, event.position)));
+                                    this.live_selection.clear();
+                                }
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
                     .when(image.is_some() && self.highlight_color.is_some(), |el| {
                         el.cursor(CursorStyle::IBeam)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                                    if let Some(bounds) = down_bounds.get() {
-                                        this.drag_start =
-                                            Some((page, Self::page_point(bounds, event.position)));
-                                        this.live_selection.clear();
-                                    }
-                                }),
-                            )
                             .on_mouse_move(cx.listener(
                                 move |this, event: &MouseMoveEvent, _, cx| {
                                     if this
@@ -756,6 +861,7 @@ impl Reader {
                                 }),
                             )
                     })
+                    .when_some(self.pan_cursor(window), |el, cursor| el.cursor(cursor))
                     .when(image.is_none(), |el| {
                         el.child(div().p_6().text_color(rgb(0x555555)).child(status))
                     })

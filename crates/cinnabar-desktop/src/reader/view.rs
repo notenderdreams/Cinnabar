@@ -90,9 +90,8 @@ impl Render for Reader {
             .to_string_lossy()
             .into_owned();
         let available = self.available_width(window);
-        let strip_width = self
-            .zoom
-            .map_or(available, |zoom| (self.widest_page * zoom).max(available));
+        let canvas_width = self.canvas_width(available, self.zoom);
+        self.sync_horizontal_canvas(canvas_width - (available + 2. * PAGE_PADDING));
         let percent = self
             .zoom
             .unwrap_or(available / self.dimensions[self.page - 1].0);
@@ -347,6 +346,19 @@ impl Render for Reader {
             .min_h_0()
             .overflow_hidden()
             .track_scroll(&self.horizontal_scroll)
+            .cursor(self.pan_cursor(window).unwrap_or(CursorStyle::Arrow))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.start_pan(event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.start_pan(event, window, cx);
+                }),
+            )
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                 let delta = event.delta.pixel_delta(window.line_height());
                 // The virtual list handles vertical scrolling. Only pan for horizontal input.
@@ -364,9 +376,9 @@ impl Render for Reader {
                 list(self.page_list.clone(), move |index, window, cx| {
                     reader.update(cx, |this, cx| this.page_element(index + 1, window, cx))
                 })
-                .w(px(strip_width + 2. * PAGE_PADDING))
+                .w(px(canvas_width))
                 .h_full()
-                .pb(px(80.))
+                .pb(px(END_OF_DOCUMENT_PADDING))
                 .flex_none(),
             );
 
@@ -410,6 +422,22 @@ impl Render for Reader {
             .line_height(px(16.))
             .track_focus(&self.focus)
             .key_context("Reader")
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "space"
+                    && !event.keystroke.modifiers.modified()
+                    && this.focus.is_focused(window)
+                    && !this.pan_space_held
+                {
+                    this.pan_space_held = true;
+                    cx.notify();
+                }
+            }))
+            .capture_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "space" && this.pan_space_held {
+                    this.pan_space_held = false;
+                    cx.notify();
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &ToggleTheme, window, cx| this.toggle_theme(window, cx)),
             )
@@ -517,6 +545,40 @@ impl Render for Reader {
                     })
                     .children(assistant),
             )
+            .child({
+                let reader = cx.weak_entity();
+                // Capture the drag at the window level so crossing a panel does not interrupt it.
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moving_reader = reader.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = moving_reader.update(cx, |this, cx| {
+                                    this.pan_to(event, window, cx);
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = reader.update(cx, |this, cx| {
+                                    if this
+                                        .pan_drag
+                                        .as_ref()
+                                        .is_some_and(|drag| drag.button == event.button)
+                                    {
+                                        this.pan_drag = None;
+                                        cx.notify();
+                                        cx.stop_propagation();
+                                    }
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0()
+            })
             .into_any_element()
     }
 }
