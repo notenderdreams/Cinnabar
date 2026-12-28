@@ -78,6 +78,14 @@ impl AnnotationDocument {
             bail!("This annotation database was created by a newer Cinnabar version.");
         }
         if version == 0 {
+            let objects: u32 = connection.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
+                [],
+                |row| row.get(0),
+            )?;
+            if objects != 0 {
+                bail!("An unrecognized unversioned annotation database already exists.");
+            }
             let transaction = connection.transaction()?;
             transaction.execute_batch(
                 "CREATE TABLE IF NOT EXISTS document_annotations (
@@ -502,5 +510,22 @@ mod tests {
         document.verify_source(&source).unwrap();
         std::fs::write(&source, b"changed PDF").unwrap();
         assert!(document.verify_source(&source).is_err());
+    }
+
+    #[test]
+    fn unrecognized_unversioned_databases_are_not_migrated() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.pdf");
+        std::fs::write(&source, b"source-content").unwrap();
+        let connection =
+            Connection::open(directory.path().join("native-annotations.sqlite3")).unwrap();
+        connection
+            .execute("CREATE TABLE unrelated (value TEXT)", [])
+            .unwrap();
+        assert!(AnnotationDocument::open(directory.path(), &source).is_err());
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 0);
     }
 }
