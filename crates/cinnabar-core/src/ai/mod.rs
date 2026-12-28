@@ -7,16 +7,19 @@ mod providers;
 mod runner;
 mod workspace;
 
-pub(crate) use models::{AiExplanationRequest, AiExplanationResult, AiProviderStatus};
+pub use models::{
+    AiExplanationRequest, AiExplanationResult, AiProviderStatus, AiResponseFormat,
+    DiscoveredAiProvider,
+};
 use providers::{resolve_active_provider, scan_all_providers};
-pub(crate) use runner::{cancel_ai_explanation, run_ai_explanation, AiRunnerState};
+pub use runner::{cancel_ai_explanation, run_ai_explanation, AiRunnerState};
 use std::path::PathBuf;
 
-pub(crate) fn get_ai_provider_status(state: &AiRunnerState) -> AiProviderStatus {
+pub fn get_ai_provider_status(state: &AiRunnerState) -> AiProviderStatus {
     resolve_active_provider(state)
 }
 
-pub(crate) fn set_ai_provider_preference(
+pub fn set_ai_provider_preference(
     provider_id: String,
     executable_path: Option<String>,
     state: &AiRunnerState,
@@ -35,7 +38,7 @@ pub(crate) fn set_ai_provider_preference(
     resolve_active_provider(state)
 }
 
-pub(crate) fn set_ai_provider_executable(
+pub fn set_ai_provider_executable(
     executable_path: String,
     state: &AiRunnerState,
 ) -> AiProviderStatus {

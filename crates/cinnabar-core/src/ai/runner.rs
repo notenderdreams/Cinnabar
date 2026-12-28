@@ -67,7 +67,7 @@ fn request_was_cancelled(state: &AiRunnerState, request_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) async fn run_ai_explanation(
+pub async fn run_ai_explanation(
     request: AiExplanationRequest,
     state: &AiRunnerState,
 ) -> AiExplanationResult {
@@ -296,7 +296,7 @@ pub(crate) async fn run_ai_explanation(
     }
 }
 
-pub(crate) fn cancel_ai_explanation(request_id: String, state: &AiRunnerState) -> bool {
+pub fn cancel_ai_explanation(request_id: String, state: &AiRunnerState) -> bool {
     let process = state
         .processes
         .lock()

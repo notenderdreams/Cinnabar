@@ -14,7 +14,9 @@ mod repository;
 mod scanner;
 #[cfg(test)]
 mod tests;
-pub use models::{LibraryDocument, LibrarySnapshot};
+pub use models::{
+    LibraryAvailability, LibraryDocument, LibraryFolder, LibrarySnapshot, LibrarySource,
+};
 use repository::{document_by_path, reconcile_folder, snapshot, upsert_document};
 use scanner::{canonical_path, file_name, modified_ms, now_ms, pdf_metadata};
 

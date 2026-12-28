@@ -1,8 +1,7 @@
-mod ai;
+use cinnabar_core::{ai, library};
 mod app;
 mod commands;
 mod documents;
-mod library;
 mod media;
 mod pdf;
 mod platform;
