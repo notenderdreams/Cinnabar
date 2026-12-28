@@ -13,6 +13,7 @@ export default tseslint.config(
       'dist/**',
       'out/**',
       'coverage/**',
+      'target/**',
       'src-tauri/target/**',
       'src-tauri/gen/**',
       'src/lib/bindings.ts',
