@@ -72,4 +72,51 @@ mod tests {
         );
         assert!(data_directory(None, None).is_err());
     }
+
+    #[test]
+    fn reopened_library_keeps_latest_page_without_overwriting_annotation_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let pdf = crate::test_support::multipage_pdf(directory.path());
+        let database = directory.path().join("library.sqlite3");
+        let library = LibraryState::open(&database).unwrap();
+        let document = library.import_file(&pdf).unwrap();
+        assert_eq!(document.num_pages, Some(3));
+        library.update_document_state(&document.id, 2, 17).unwrap();
+        library.set_favorite(&document.id, true).unwrap();
+        let session = ReadingSession::new(library.clone(), document.id, 2);
+        let pending = session.clone();
+        session.set_page(3);
+        session.save().unwrap();
+        pending.save().unwrap();
+        drop(session);
+        drop(pending);
+        drop(library);
+        let reopened = LibraryState::open(&database).unwrap().snapshot().unwrap();
+        assert_eq!(reopened.documents.len(), 1);
+        let document = &reopened.documents[0];
+        assert_eq!(document.last_read_page, Some(3));
+        assert_eq!(document.annotation_count, Some(17));
+        assert!(document.favorite);
+        assert_eq!(document.num_pages, Some(3));
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        ignore = "requires the external PDFium runtime"
+    )]
+    fn native_backend_opens_the_same_multipage_library_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = crate::test_support::multipage_pdf(directory.path());
+        let document = cinnabar_pdf::Document::open(&path).unwrap();
+        assert_eq!(document.page_count, 3);
+        assert!(
+            document
+                .page_text(2)
+                .unwrap()
+                .contains("Native reader fixture")
+        );
+        let rendered = cinnabar_pdf::Document::render_file(&path, 3, 240).unwrap();
+        assert_eq!(rendered.buffer().dimensions(), (240, 320));
+    }
 }
