@@ -298,20 +298,35 @@ impl Palette {
             .child(
                 self.step("Zoom Out")
                     .child(icon("Minus", 12., self.dim))
-                    .on_click(cx.listener(|this, _, window, cx| this.zoom_by(-0.25, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.zoom_by(-super::ZOOM_STEP, 0.4, window, cx)
+                    })),
             )
             .child(
-                self.step("Reset to 100%")
-                    .w(px(48.))
-                    .child(format!("{:.0}%", percent * 100.))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.change_zoom(Some(1.), window, cx)),
-                    ),
+                self.step(
+                    "Double-click to reset; Cmd/Ctrl-click to fit page; add Shift to fit width",
+                )
+                .w(px(48.))
+                .child(format!("{:.0}%", percent * 100.))
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
+                    if modifiers.platform || modifiers.control {
+                        if modifiers.shift {
+                            this.change_zoom(None, window, cx);
+                        } else {
+                            this.fit_page(window, cx);
+                        }
+                    } else if event.click_count() == 2 {
+                        this.change_zoom(Some(1.), window, cx);
+                    }
+                })),
             )
             .child(
                 self.step("Zoom In")
                     .child(icon("Plus", 12., self.dim))
-                    .on_click(cx.listener(|this, _, window, cx| this.zoom_by(0.25, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.zoom_by(super::ZOOM_STEP, 0.4, window, cx)
+                    })),
             )
             .child(self.divider())
             .child(

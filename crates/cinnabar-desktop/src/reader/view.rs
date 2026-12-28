@@ -412,8 +412,14 @@ impl Render for Reader {
             .on_action(cx.listener(|this, _: &LastPage, window, cx| {
                 this.go(this.document.page_count, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_by(0.25, window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_by(-0.25, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &ZoomIn, window, cx| {
+                    this.zoom_by(ZOOM_STEP, 0.3, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.zoom_by(-ZOOM_STEP, 0.3, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &FitWidth, window, cx| this.change_zoom(None, window, cx)),
             )

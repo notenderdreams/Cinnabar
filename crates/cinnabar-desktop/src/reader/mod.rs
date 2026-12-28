@@ -24,6 +24,8 @@ use std::{
 
 const SIDEBAR_WIDTH: f32 = 286.;
 const PAGE_PADDING: f32 = 20.;
+const ZOOM_STEP: f32 = 0.15;
+const MAX_ZOOM: f32 = 9.;
 const MAX_CACHED_PAGES: usize = 12;
 const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
@@ -417,21 +419,60 @@ impl Reader {
     }
 
     fn change_zoom(&mut self, zoom: Option<f32>, window: &Window, cx: &mut Context<Self>) {
-        let mut anchor = self.page_list.logical_scroll_top();
-        anchor.item_ix = anchor.item_ix.min(self.dimensions.len() - 1);
-        let (w, h) = self.dimensions[anchor.item_ix];
-        let fit = self.available_width(window) / w;
-        let old_height = h * self.zoom.unwrap_or(fit) + PAGE_PADDING;
-        let new_height = h * zoom.unwrap_or(fit) + PAGE_PADDING;
-        anchor.offset_in_item *= new_height / old_height;
+        if self.zoom == zoom {
+            return;
+        }
+        let available = self.available_width(window);
+        let viewport = self.horizontal_scroll.bounds().size;
+        let center_y = f32::from(viewport.height) * 0.5;
+        let center_x = (available + 2. * PAGE_PADDING) * 0.5;
+        let page_scale =
+            |index: usize, zoom: Option<f32>| zoom.unwrap_or(available / self.dimensions[index].0);
+        let row_height = |index: usize, zoom: Option<f32>| {
+            self.dimensions[index].1 * page_scale(index, zoom) + PAGE_PADDING
+        };
+        let top = self.page_list.logical_scroll_top();
+        let last = self.dimensions.len() - 1;
+        let mut index = top.item_ix.min(last);
+        let mut y = f32::from(top.offset_in_item) + center_y;
+        while index < last && y >= row_height(index, self.zoom) {
+            y -= row_height(index, self.zoom);
+            index += 1;
+        }
+
+        let ratio = page_scale(index, zoom) / page_scale(index, self.zoom);
+        let page_y = (y - PAGE_PADDING).clamp(0., row_height(index, self.zoom) - PAGE_PADDING);
+        let mut offset = y + page_y * (ratio - 1.) - center_y;
+        while offset < 0. && index > 0 {
+            index -= 1;
+            offset += row_height(index, zoom);
+        }
+
+        let old_strip = self
+            .zoom
+            .map_or(available, |z| (self.widest_page * z).max(available));
+        let new_strip = zoom.map_or(available, |z| (self.widest_page * z).max(available));
+        let old_x = f32::from(self.horizontal_scroll.offset().x);
+        let anchored_x = (center_x - old_x - PAGE_PADDING - old_strip * 0.5) * ratio;
+        let next_x = center_x - PAGE_PADDING - new_strip * 0.5 - anchored_x;
         self.zoom = zoom;
         self.save_preferences(cx);
         self.page_list.reset(self.document.page_count);
-        self.page_list.scroll_to(anchor);
-        if zoom.is_none() {
-            self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
-        }
+        self.page_list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(offset.max(0.)),
+        });
+        self.horizontal_scroll
+            .set_offset(point(px(next_x.clamp(available - new_strip, 0.)), px(0.)));
         cx.notify();
+    }
+
+    fn fit_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (width, height) = self.dimensions[self.page - 1];
+        let available_height =
+            (f32::from(self.page_list.viewport_bounds().size.height) - 2. * PAGE_PADDING).max(1.);
+        let scale = (self.available_width(window) / width).min(available_height / height);
+        self.change_zoom(Some(scale.min(MAX_ZOOM)), window, cx);
     }
 
     fn save_preferences(&mut self, cx: &mut App) {
@@ -470,11 +511,11 @@ impl Reader {
         cx.notify();
     }
 
-    fn zoom_by(&mut self, delta: f32, window: &Window, cx: &mut Context<Self>) {
+    fn zoom_by(&mut self, delta: f32, minimum: f32, window: &Window, cx: &mut Context<Self>) {
         let width = self.dimensions[self.page - 1].0;
         let fit = self.available_width(window) / width;
         let current = self.zoom.unwrap_or(fit);
-        let next = (current * (1. + delta).exp()).clamp(0.1_f32.min(fit), 9_f32.max(fit));
+        let next = (current + delta).clamp(minimum, MAX_ZOOM);
         self.change_zoom(Some(next), window, cx);
     }
 
@@ -649,7 +690,9 @@ impl Reader {
         div()
             .id(("page-row", page))
             .pt(px(PAGE_PADDING))
-            .w(px(width.max(available) + 2. * PAGE_PADDING))
+            .w(px(self.zoom.map_or(available, |zoom| {
+                (self.widest_page * zoom).max(available)
+            }) + 2. * PAGE_PADDING))
             .flex()
             .justify_center()
             .child(
