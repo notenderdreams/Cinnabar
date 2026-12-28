@@ -159,7 +159,7 @@ impl Render for Reader {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.))
+                            .gap(px(6.))
                             .text_size(px(11.))
                             .line_height(px(16.))
                             .child(
