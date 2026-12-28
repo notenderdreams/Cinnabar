@@ -38,13 +38,20 @@ Before getting started, make sure you have installed:
 
 The root Cargo workspace contains `cinnabar-desktop` (the GPUI application), `cinnabar-pdf` (native PDF backends), and `cinnabar-core` (shared library and AI logic). It excludes `src-tauri`, which remains a separate Cargo project. Install a Rust toolchain that supports edition 2024 and the platform build tools required by GPUI.
 
-On macOS, if the GPUI build cannot find libclang, set `LIBCLANG_PATH="$(xcode-select -p)/usr/lib"` with the Xcode command-line tools installed.
+The workspace defaults to the native GPUI app. From the repository root:
 
 ```bash
-cargo run -p cinnabar-desktop
-cargo run -p cinnabar-desktop -- "/path/to/document.pdf"
-cargo run -p cinnabar-desktop -- --help
+cargo run
+cargo run -- "/path/to/document.pdf"
+cargo run -- --help
+cargo build --release -p cinnabar-desktop
 ```
+
+The Cargo config uses mold on Linux when `ld.mold` is on `PATH`, and on macOS when `ld64.mold` is on `PATH`. This requires mold 3.1 or later on macOS. Both platforms fall back to the system linker if the matching command is missing. Windows uses Cargo's default linker. The dev profile disables debug information and incremental compilation to keep build artifacts smaller.
+
+On macOS, install the Xcode command-line tools. If another toolchain has set `LIBCLANG_PATH`, try `env -u LIBCLANG_PATH cargo run` so GPUI can discover Apple's libclang. If discovery still fails, use `LIBCLANG_PATH="$(xcode-select -p)/usr/lib" cargo run`.
+
+The native workspace's release profile enables thin LTO, a single code-generation unit, and symbol stripping. Its standalone executable is `target/release/cinnabar-desktop` (`.exe` on Windows); this is not an application bundle or installer.
 
 macOS uses system PDFKit for the reader. Windows and Linux require a compatible external PDFium shared library: set `PDFIUM_LIBRARY_PATH` to its full path, place it beside the executable, or make it available through the system library loader. PDFium is not bundled by these commands. The ignored PDFium-specific tests also require the runtime on macOS.
 

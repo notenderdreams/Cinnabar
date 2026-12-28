@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+case "$(uname -s)" in
+    Darwin) mold_linker=ld64.mold ;;
+    Linux) mold_linker=ld.mold ;;
+    *) exec cc "$@" ;;
+esac
+
+if command -v "$mold_linker" >/dev/null 2>&1; then
+    if command -v clang >/dev/null 2>&1; then
+        exec clang -fuse-ld=mold "$@"
+    fi
+    exec cc -fuse-ld=mold "$@"
+fi
+
+exec cc "$@"

@@ -1,0 +1,6 @@
+[target.'cfg(any(target_os = "linux", target_os = "macos"))']
+linker = ".cargo/link-with-mold"
+
+[profile.dev]
+debug = 0
+incremental = false
