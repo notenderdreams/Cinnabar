@@ -99,6 +99,7 @@ pub(crate) struct Reader {
     preferred_highlight: u32,
     drag_start: Option<(usize, (f32, f32))>,
     live_selection: Vec<SelectionBounds>,
+    pending_area: Option<annotations::AreaPreview>,
     highlights: HashMap<usize, Vec<Highlight>>,
     _subscription: Subscription,
     _color_subscription: Subscription,
@@ -301,6 +302,7 @@ impl Reader {
             preferred_highlight: settings.highlight_color,
             drag_start: None,
             live_selection: Vec::new(),
+            pending_area: None,
             highlights: HashMap::new(),
             _subscription: subscription,
             _color_subscription: color_subscription,
@@ -382,7 +384,7 @@ impl Reader {
         let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
         let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
         self.live_selection = if self.dock_selection.index == 3 {
-            annotations::area_bounds(start, end, bounds.size)
+            annotations::area_preview_bounds(start, end, bounds.size)
                 .into_iter()
                 .collect()
         } else if dx.max(dy) >= 3. {
@@ -400,13 +402,16 @@ impl Reader {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .drag_start
-            .is_some_and(|(drag_page, _)| drag_page == page)
-        {
+        let Some((_, start)) = self.drag_start.filter(|(drag_page, _)| *drag_page == page) else {
             return;
-        }
+        };
         self.update_live_selection(page, bounds, position);
+        if self.dock_selection.index == 3 {
+            self.live_selection =
+                annotations::area_bounds(start, Self::page_point(bounds, position), bounds.size)
+                    .into_iter()
+                    .collect();
+        }
         self.drag_start = None;
         let selection = std::mem::take(&mut self.live_selection);
         if let Some(color) = self.highlight_color.filter(|_| !selection.is_empty())
@@ -745,13 +750,26 @@ impl Reader {
             .clone()
             .unwrap_or_else(|| "Rendering page…".into());
         let mut overlays = self.highlights.get(&page).cloned().unwrap_or_default();
+        let mut area_previews: Vec<_> = self
+            .pending_area
+            .filter(|preview| preview.page == page)
+            .into_iter()
+            .collect();
         if self
             .drag_start
             .is_some_and(|(drag_page, _)| drag_page == page)
             && let Some(color) = self.highlight_color
             && !self.live_selection.is_empty()
         {
-            overlays.push((self.live_selection.clone(), color));
+            if self.dock_selection.index == 3 {
+                area_previews.extend(
+                    self.live_selection
+                        .iter()
+                        .map(|&rect| annotations::AreaPreview { page, rect, color }),
+                );
+            } else {
+                overlays.push((self.live_selection.clone(), color));
+            }
         }
         let render = self
             .renders
@@ -801,9 +819,12 @@ impl Reader {
         let image_ready = image.is_some();
         let measured = Rc::new(Cell::new(None));
         let down_bounds = measured.clone();
-        let move_bounds = measured.clone();
         let up_bounds = measured.clone();
         let out_bounds = measured.clone();
+        let dragging = self
+            .drag_start
+            .is_some_and(|(drag_page, _)| drag_page == page);
+        let moving_reader = cx.weak_entity();
         div()
             .id(("page-row", page))
             .pt(px(PAGE_PADDING))
@@ -835,6 +856,7 @@ impl Reader {
                                     this.drag_start =
                                         Some((page, Self::page_point(bounds, event.position)));
                                     this.live_selection.clear();
+                                    cx.notify();
                                 }
                             }
                             cx.stop_propagation();
@@ -846,22 +868,6 @@ impl Reader {
                         } else {
                             CursorStyle::IBeam
                         })
-                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                            if this
-                                .drag_start
-                                .is_some_and(|(drag_page, _)| drag_page == page)
-                            {
-                                if event.dragging() {
-                                    if let Some(bounds) = move_bounds.get() {
-                                        this.update_live_selection(page, bounds, event.position);
-                                    }
-                                } else {
-                                    this.drag_start = None;
-                                    this.live_selection.clear();
-                                }
-                                cx.notify();
-                            }
-                        }))
                         .on_mouse_up(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseUpEvent, window, cx| {
@@ -889,7 +895,38 @@ impl Reader {
                     .child(
                         canvas(
                             move |bounds, _, _| measured.set(Some(bounds)),
-                            |_, _, _, _| {},
+                            move |bounds, _, window, _| {
+                                for preview in area_previews {
+                                    window.paint_quad(preview.quad(bounds));
+                                }
+                                if dragging {
+                                    window.on_mouse_event(
+                                        move |event: &MouseMoveEvent, phase, _, cx| {
+                                            if phase != DispatchPhase::Capture {
+                                                return;
+                                            }
+                                            let _ = moving_reader.update(cx, |this, cx| {
+                                                if this
+                                                    .drag_start
+                                                    .is_some_and(|(drag_page, _)| drag_page == page)
+                                                {
+                                                    if event.dragging() {
+                                                        this.update_live_selection(
+                                                            page,
+                                                            bounds,
+                                                            event.position,
+                                                        );
+                                                    } else {
+                                                        this.drag_start = None;
+                                                        this.live_selection.clear();
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            });
+                                        },
+                                    );
+                                }
+                            },
                         )
                         .absolute()
                         .top_0()

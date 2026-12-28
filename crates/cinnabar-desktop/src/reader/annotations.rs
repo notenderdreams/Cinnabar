@@ -1,6 +1,54 @@
 use super::*;
 use cinnabar_core::annotations::{AnnotationDocument, NormalizedRect, TextHighlight};
 
+#[derive(Clone, Copy)]
+pub(super) struct AreaPreview {
+    pub page: usize,
+    pub rect: SelectionBounds,
+    pub color: u32,
+}
+
+impl AreaPreview {
+    pub fn quad(self, bounds: Bounds<Pixels>) -> PaintQuad {
+        let rect = self.rect;
+        quad(
+            Bounds::new(
+                point(
+                    bounds.left() + bounds.size.width * rect.x,
+                    bounds.top() + bounds.size.height * rect.y,
+                ),
+                size(
+                    bounds.size.width * rect.width,
+                    bounds.size.height * rect.height,
+                ),
+            ),
+            px(0.),
+            rgba((self.color & 0xffffff00) | (self.color & 0xff).min(0x60)),
+            px(1.),
+            rgba(self.color | 0xff),
+            BorderStyle::default(),
+        )
+    }
+}
+
+pub(super) fn area_preview_bounds(
+    start: (f32, f32),
+    end: (f32, f32),
+    size: Size<Pixels>,
+) -> Option<SelectionBounds> {
+    let width = (end.0 - start.0).abs();
+    let height = (end.1 - start.1).abs();
+    (width > 0.
+        && height > 0.
+        && (width * f32::from(size.width)).max(height * f32::from(size.height)) > 3.)
+        .then_some(SelectionBounds {
+            x: start.0.min(end.0),
+            y: start.1.min(end.1),
+            width,
+            height,
+        })
+}
+
 pub(super) fn area_bounds(
     start: (f32, f32),
     end: (f32, f32),
@@ -75,6 +123,14 @@ impl Reader {
             self.error = Some("Annotation storage is unavailable.".into());
             return false;
         };
+        let area = self.dock_selection.index == 3;
+        if area {
+            self.pending_area =
+                selection
+                    .first()
+                    .copied()
+                    .map(|rect| AreaPreview { page, rect, color });
+        }
         let page_count = self.document.page_count as u32;
         let highlight = TextHighlight {
             page: page as u32,
@@ -90,7 +146,6 @@ impl Reader {
             color,
             text: String::new(),
         };
-        let area = self.dock_selection.index == 3;
         let work = cx.background_executor().spawn(async move {
             let result = if area {
                 annotations.add_area_highlight(
@@ -108,6 +163,7 @@ impl Reader {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.annotation_task = None;
+                this.pending_area = None;
                 match result {
                     Ok(()) => {
                         this.error = None;
@@ -126,6 +182,60 @@ impl Reader {
 mod tests {
     use super::{Reader, area_bounds};
     use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn area_preview_starts_before_the_commit_threshold_without_saving_tiny_boxes() {
+        let size = size(px(100.), px(100.));
+        for (start, end) in [
+            ((0., 0.), (0.04, 0.01)),
+            ((0.04, 0.01), (0., 0.)),
+            ((0., 0.), (0.01, 0.04)),
+        ] {
+            assert!(super::area_preview_bounds(start, end, size).is_some());
+            assert!(area_bounds(start, end, size).is_none());
+        }
+        assert!(super::area_preview_bounds((0., 0.), (0.03, 0.03), size).is_none());
+        assert!(super::area_preview_bounds((0., 0.), (0., 0.5), size).is_none());
+    }
+
+    #[test]
+    fn area_preview_is_a_scaled_gpu_quad_without_a_page_bitmap() {
+        let preview = super::AreaPreview {
+            page: 2,
+            rect: cinnabar_pdf::SelectionBounds {
+                x: 0.25,
+                y: 0.125,
+                width: 0.5,
+                height: 0.25,
+            },
+            color: 0xffda42c0,
+        };
+        for scale in [1., 4.] {
+            let quad = preview.quad(Bounds::new(
+                point(px(20.), px(30.)),
+                size(px(600. * scale), px(800. * scale)),
+            ));
+            assert_eq!(
+                quad.bounds,
+                Bounds::new(
+                    point(px(20. + 150. * scale), px(30. + 100. * scale)),
+                    size(px(300. * scale), px(200. * scale)),
+                )
+            );
+            assert_eq!(quad.background, gpui::rgba(0xffda4260).into());
+            assert_eq!(quad.border_color, gpui::rgba(0xffda42ff).into());
+        }
+        let transparent = super::AreaPreview {
+            color: 0xffda4220,
+            ..preview
+        };
+        assert_eq!(
+            transparent
+                .quad(Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.))))
+                .background,
+            gpui::rgba(0xffda4220).into()
+        );
+    }
 
     #[test]
     fn area_drag_normalizes_every_direction() {
