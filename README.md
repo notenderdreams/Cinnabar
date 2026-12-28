@@ -10,7 +10,7 @@ Cinnabar is a desktop PDF reader made for focused reading, study, and review. Th
 
 ## Native transition
 
-The native workspace can open PDFs, show and reopen library documents, restore reading progress, and ask Codex CLI about the active page. It is not yet a replacement for the Tauri application: highlights and chats are temporary, and notebook editing, annotation persistence, PDF export, and settings have not been ported. Assistant execution and cancellation have mock CLI coverage; live provider operation has not been verified as part of this transition.
+The native workspace supports library documents, reading progress, persistent text highlights, annotation JSON transfer, annotated PDF copies, saved reader preferences, and Codex CLI questions about the active page. Reading themes and brightness/contrast/grayscale adjustments affect only the displayed PDF. It is not yet a replacement for the Tauri application: chats are temporary, full annotation-tool and settings parity remain unfinished, and notebook editing is deferred. Assistant execution and cancellation have mock CLI coverage; live provider operation has not been verified as part of this transition.
 
 The native library uses the existing desktop library database, but browser localStorage and IndexedDB data are not automatically migrated. See [DEVELOPMENT.md](DEVELOPMENT.md#native-gpui-workspace) for setup and limitations.
 

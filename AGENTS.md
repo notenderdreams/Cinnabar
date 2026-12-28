@@ -91,7 +91,7 @@ Preserve macOS, Windows, and Linux support in native changes. Prefer Tauri APIs 
 - Keep app chrome styling separate from rendered PDF content and preserve existing PDF page filter behavior.
 - Route Tauri frontend reads, writes, dialogs, directory scans, and clipboard operations through the bridge.
 - Preserve localStorage keys, IndexedDB records, annotation JSON, recent-document data, and saved-directory formats. Include an explicit migration when a stored shape must change.
-- Do not assume browser localStorage or IndexedDB data has migrated to the native port. Native highlights are currently temporary.
+- Do not assume browser localStorage or IndexedDB data has migrated to the native port. Native highlights use a separate versioned SQLite store; annotation JSON transfers preserve unsupported records without rendering or silently dropping them. Notebook work is deferred.
 - Page mutations must keep annotations, snippets, current-page state, and the saved PDF synchronized.
 
 ## AI integration

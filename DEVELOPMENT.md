@@ -38,6 +38,8 @@ Before getting started, make sure you have installed:
 
 The root Cargo workspace contains `cinnabar-desktop` (the GPUI application), `cinnabar-pdf` (native PDF backends), and `cinnabar-core` (shared library and AI logic). It excludes `src-tauri`, which remains a separate Cargo project. Install a Rust toolchain that supports edition 2024 and the platform build tools required by GPUI.
 
+On macOS, if the GPUI build cannot find libclang, set `LIBCLANG_PATH="$(xcode-select -p)/usr/lib"` with the Xcode command-line tools installed.
+
 ```bash
 cargo run -p cinnabar-desktop
 cargo run -p cinnabar-desktop -- "/path/to/document.pdf"
@@ -48,7 +50,11 @@ macOS uses system PDFKit for the reader. Windows and Linux require a compatible 
 
 The native library stores `library.sqlite3` under the platform data directory in `com.cinnabar.desktop`, matching the existing Tauri library location. Set `CINNABAR_DATA_DIR` to a separate directory to isolate development or smoke tests from your real library; the override is the directory containing the database, not the database filename. The library database is shared, but Tauri webview localStorage and IndexedDB are not automatically migrated.
 
-The port is staged, not feature-parity: it opens and reopens PDFs and restores reading position, but native highlights are temporary and switching documents requires confirmation before discarding them. Notebook editing, persistent annotations, PDF export, and settings remain unported.
+The port is staged, not feature-parity: it opens and reopens PDFs and restores reading position. Native text highlights persist in `native-annotations.sqlite3`, separate from the legacy library and webview stores. Document identity includes the canonical path and PDF content; changed or moved PDFs do not silently inherit another revision's annotations. Use File → Import/Export Annotations to transfer annotation JSON. Unsupported annotation types and metadata survive JSON round-trips, but are not rendered or editable in the native reader.
+
+Save PDF (Cmd/Ctrl+S) opens a native save-as dialog and writes an incremental copy with vector highlights. The source is never overwritten; existing PDF bytes, pages, text, and embedded annotations remain intact. Crop boxes and page rotation are respected. Highlights are flattened into page content, matching the existing export workflow. Signed/encrypted PDFs, externally changed sources, and unsupported imported annotation types are refused rather than silently losing data. Reading filters affect display only, not exported PDF colors.
+
+Native reader preferences persist atomically in `native-settings.json`: app theme, sidebar/assistant visibility, zoom, highlight color, and PDF reading filters. The existing Display Filters button provides the six reading themes plus brightness, contrast, and grayscale controls. Unknown preference fields are preserved, and corrupt or newer-version files are not overwritten. Full annotation-tool parity, configurable shortcuts, provider settings UI, and release packaging remain unfinished. Notebook editing is explicitly deferred.
 
 The native assistant uses a locally installed, authenticated Codex CLI. It sends an image and bounded text from the active page, includes recent conversation context, and displays Markdown replies. Suggested prompts, the send/cancel button, and new chat are wired; chat sessions are temporary, and attachments and notebook actions are not implemented. Mock CLI tests verify stdin, restricted arguments, cancellation, and temporary-file cleanup; a live provider request has not been verified. Test native workflows with an isolated data directory and avoid live AI requests unless deliberately authorized.
 
