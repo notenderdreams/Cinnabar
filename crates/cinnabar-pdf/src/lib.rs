@@ -5,6 +5,8 @@
 //! Graphics; other desktop platforms require an external PDFium runtime.
 
 use image::{Frame, RgbaImage};
+mod export;
+pub use export::{PageHighlight, export_highlights};
 
 #[cfg(target_os = "macos")]
 mod macos;

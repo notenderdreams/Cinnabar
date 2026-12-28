@@ -49,8 +49,9 @@ impl Reader {
         color: u32,
         cx: &mut Context<Self>,
     ) {
-        if self.annotation_task.is_some() {
-            self.error = Some("Wait for the previous annotation to finish saving.".into());
+        if self.has_pending_writes() {
+            self.error =
+                Some("Wait for the current annotation or export operation to finish.".into());
             return;
         }
         let Some(annotations) = self.annotations.clone() else {

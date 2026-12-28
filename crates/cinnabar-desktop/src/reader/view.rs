@@ -125,7 +125,11 @@ impl Render for Reader {
                     ))
                     .when(!compact, |el| el.child(ui.separator()))
                     .child(ui.zoom_stepper(percent, cx))
-                    .child(ui.primary("Save PDF", "FloppyDisk").opacity(0.35)),
+                    .child(
+                        ui.primary("Save PDF", "FloppyDisk").on_click(
+                            cx.listener(|this, _, window, cx| this.export_pdf(window, cx)),
+                        ),
+                    ),
             );
 
         let sidebar = div()
@@ -262,6 +266,7 @@ impl Render for Reader {
             .on_action(cx.listener(|this, _: &ExportAnnotations, window, cx| {
                 this.export_annotations(window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ExportPdf, window, cx| this.export_pdf(window, cx)))
             .on_action(
                 cx.listener(|this, _: &NextPage, window, cx| this.go(this.page + 1, window, cx)),
             )

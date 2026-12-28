@@ -1,4 +1,9 @@
 use super::*;
+#[derive(Clone, Copy)]
+enum ExportKind {
+    Json,
+    Pdf,
+}
 use std::{
     io::{Read, Write},
     path::Path,
@@ -78,6 +83,14 @@ impl Reader {
     }
 
     pub(super) fn export_annotations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.export_file(ExportKind::Json, window, cx);
+    }
+
+    pub(super) fn export_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.export_file(ExportKind::Pdf, window, cx);
+    }
+
+    fn export_file(&mut self, kind: ExportKind, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_pending_writes() {
             return;
         }
@@ -85,24 +98,58 @@ impl Reader {
             return;
         };
         let suggested = format!(
-            "{}.annotations.json",
-            self.path.file_stem().unwrap_or_default().to_string_lossy()
+            "{}{}",
+            self.path.file_stem().unwrap_or_default().to_string_lossy(),
+            match kind {
+                ExportKind::Json => ".annotations.json",
+                ExportKind::Pdf => "-annotated.pdf",
+            }
         );
         let destination = cx.prompt_for_new_path(
             self.path.parent().unwrap_or(Path::new(".")),
             Some(&suggested),
         );
         let source = self.path.clone();
+        let page_count = self.document.page_count as u32;
         self.file_task = Some(cx.spawn_in(window, async move |this, cx| {
             let selection = destination.await;
             let result = match selection {
                 Ok(Ok(Some(path))) => {
                     cx.background_executor()
                         .spawn(async move {
-                            let json = annotations
-                                .export_json()
-                                .map_err(|error| error.to_string())?;
-                            write_export(&path, &source, json.as_bytes())
+                            match kind {
+                                ExportKind::Json => {
+                                    let json = annotations
+                                        .export_json()
+                                        .map_err(|error| error.to_string())?;
+                                    write_export(&path, &source, json.as_bytes())
+                                }
+                                ExportKind::Pdf => {
+                                    annotations
+                                        .verify_source(&source)
+                                        .map_err(|error| error.to_string())?;
+                                    let highlights = annotations
+                                        .export_highlights(page_count)
+                                        .map_err(|error| error.to_string())?
+                                        .into_iter()
+                                        .map(|highlight| pdf::PageHighlight {
+                                            page: highlight.page,
+                                            rects: highlight
+                                                .rects
+                                                .into_iter()
+                                                .map(|rect| SelectionBounds {
+                                                    x: rect.x,
+                                                    y: rect.y,
+                                                    width: rect.width,
+                                                    height: rect.height,
+                                                })
+                                                .collect(),
+                                            color: highlight.color,
+                                        })
+                                        .collect::<Vec<_>>();
+                                    pdf::export_highlights(&source, &path, &highlights)
+                                }
+                            }
                         })
                         .await
                 }
@@ -113,7 +160,7 @@ impl Reader {
             let _ = this.update_in(cx, |this, _, cx| {
                 this.file_task = None;
                 if let Err(error) = result {
-                    this.error = Some(format!("Annotations were not exported: {error}"));
+                    this.error = Some(format!("Export did not complete: {error}"));
                 }
                 cx.notify();
             });

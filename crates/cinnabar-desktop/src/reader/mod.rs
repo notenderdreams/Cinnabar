@@ -244,7 +244,7 @@ impl Reader {
             widest_page,
             renders: HashMap::new(),
             render_clock: 0,
-            error: None,
+            error: cx.global::<crate::preferences::Preferences>().error.clone(),
             page_list,
             horizontal_scroll: ScrollHandle::new(),
             pages_scroll: UniformListScrollHandle::new(),
@@ -297,6 +297,9 @@ impl Reader {
             }
         }));
         self.go(document.last_read_page.unwrap_or(1) as usize, window, cx);
+        if let Some(error) = cx.global::<crate::preferences::Preferences>().error.clone() {
+            self.error = Some(error);
+        }
     }
 
     fn set_highlight_color(&mut self, color: Option<u32>, cx: &mut Context<Self>) {

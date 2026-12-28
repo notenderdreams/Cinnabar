@@ -20,6 +20,7 @@ actions!(
         ShowLibrary,
         ImportAnnotations,
         ExportAnnotations,
+        ExportPdf,
         NextPage,
         PreviousPage,
         FirstPage,
@@ -62,6 +63,7 @@ fn main() {
             cx.bind_keys([
                 KeyBinding::new(&format!("{modifier}-q"), Quit, None),
                 KeyBinding::new(&format!("{modifier}-o"), OpenDocument, None),
+                KeyBinding::new(&format!("{modifier}-s"), ExportPdf, Some("Reader")),
                 KeyBinding::new("pagedown", NextPage, Some("Reader")),
                 KeyBinding::new("pageup", PreviousPage, Some("Reader")),
                 KeyBinding::new(&format!("{modifier}-home"), FirstPage, Some("Reader")),
@@ -87,6 +89,7 @@ fn main() {
                         MenuItem::separator(),
                         MenuItem::action("Import Annotations…", ImportAnnotations),
                         MenuItem::action("Export Annotations…", ExportAnnotations),
+                        MenuItem::action("Save Annotated PDF…", ExportPdf),
                     ],
                 },
             ]);
