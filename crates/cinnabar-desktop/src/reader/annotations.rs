@@ -1,6 +1,23 @@
 use super::*;
 use cinnabar_core::annotations::{AnnotationDocument, NormalizedRect, TextHighlight};
 
+pub(super) fn area_bounds(
+    start: (f32, f32),
+    end: (f32, f32),
+    size: Size<Pixels>,
+) -> Option<SelectionBounds> {
+    let width = (end.0 - start.0).abs();
+    let height = (end.1 - start.1).abs();
+    (width * f32::from(size.width) > 6. && height * f32::from(size.height) > 6.).then_some(
+        SelectionBounds {
+            x: start.0.min(end.0),
+            y: start.1.min(end.1),
+            width,
+            height,
+        },
+    )
+}
+
 impl Reader {
     pub(crate) fn attach_annotations(
         &mut self,
@@ -48,15 +65,15 @@ impl Reader {
         selection: Vec<SelectionBounds>,
         color: u32,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.has_pending_writes() {
             self.error =
                 Some("Wait for the current annotation or export operation to finish.".into());
-            return;
+            return false;
         }
         let Some(annotations) = self.annotations.clone() else {
             self.error = Some("Annotation storage is unavailable.".into());
-            return;
+            return false;
         };
         let page_count = self.document.page_count as u32;
         let highlight = TextHighlight {
@@ -73,10 +90,19 @@ impl Reader {
             color,
             text: String::new(),
         };
+        let area = self.dock_selection.index == 3;
         let work = cx.background_executor().spawn(async move {
-            annotations
-                .add_highlight(highlight, page_count)
-                .map_err(|error| error.to_string())
+            let result = if area {
+                annotations.add_area_highlight(
+                    highlight.page,
+                    highlight.rects[0],
+                    highlight.color,
+                    page_count,
+                )
+            } else {
+                annotations.add_highlight(highlight, page_count)
+            };
+            result.map_err(|error| error.to_string())
         });
         self.annotation_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -92,5 +118,129 @@ impl Reader {
                 cx.notify();
             });
         }));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Reader, area_bounds};
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn area_drag_normalizes_every_direction() {
+        let size = size(px(600.), px(800.));
+        for (start, end) in [
+            ((0.1, 0.2), (0.7, 0.8)),
+            ((0.7, 0.8), (0.1, 0.2)),
+            ((0.1, 0.8), (0.7, 0.2)),
+            ((0.7, 0.2), (0.1, 0.8)),
+        ] {
+            let rect = area_bounds(start, end, size).unwrap();
+            assert_eq!(rect.x, 0.1);
+            assert_eq!(rect.y, 0.2);
+            assert!((rect.width - 0.6).abs() < 0.00001);
+            assert!((rect.height - 0.6).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn area_drag_uses_react_minimum_size_on_both_axes() {
+        let start = (0., 0.);
+        let size = size(px(100.), px(100.));
+        for end in [(0., 0.), (0.06, 0.5), (0.5, 0.06), (0., 0.5), (0.5, 0.)] {
+            assert!(area_bounds(start, end, size).is_none());
+        }
+        assert!(area_bounds(start, (0.07, 0.07), size).is_some());
+    }
+
+    #[test]
+    fn page_points_clamp_area_drags_to_page_edges() {
+        let bounds = Bounds::new(point(px(20.), px(30.)), size(px(100.), px(200.)));
+        let start = Reader::page_point(bounds, point(px(-10.), px(20.)));
+        let end = Reader::page_point(bounds, point(px(150.), px(250.)));
+        let rect = area_bounds(start, end, bounds.size).unwrap();
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (0., 0., 1., 1.));
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        ignore = "requires the external PDFium runtime"
+    )]
+    fn saved_area_renders_and_exports_only_on_its_page_in_a_native_pdf() {
+        use cinnabar_core::annotations::{AnnotationDocument, NormalizedRect};
+        use cinnabar_pdf::{Document, PageHighlight, SelectionBounds};
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = crate::test_support::multipage_pdf(directory.path());
+        let original = std::fs::read(&source).unwrap();
+        let document = Document::open(&source).unwrap();
+        let annotations = AnnotationDocument::open(directory.path(), &source).unwrap();
+        annotations
+            .add_area_highlight(
+                2,
+                NormalizedRect {
+                    x: 0.1,
+                    y: 0.4,
+                    width: 0.3,
+                    height: 0.15,
+                },
+                0xffda42c0,
+                document.page_count as u32,
+            )
+            .unwrap();
+        drop(annotations);
+        let reopened = AnnotationDocument::open(directory.path(), &source).unwrap();
+        let highlights = reopened.export_highlights(3).unwrap();
+        let highlights: Vec<_> = highlights
+            .into_iter()
+            .map(|highlight| PageHighlight {
+                page: highlight.page,
+                rects: highlight
+                    .rects
+                    .into_iter()
+                    .map(|rect| SelectionBounds {
+                        x: rect.x,
+                        y: rect.y,
+                        width: rect.width,
+                        height: rect.height,
+                    })
+                    .collect(),
+                color: highlight.color,
+            })
+            .collect();
+        let base = Document::render_file(&source, 2, 240).unwrap();
+        let preview = cinnabar_pdf::multiply_highlights(
+            base.buffer().as_raw().clone(),
+            240,
+            320,
+            &[(highlights[0].rects.clone(), highlights[0].color)],
+        )
+        .unwrap();
+        assert_ne!(
+            preview.buffer().get_pixel(60, 160),
+            base.buffer().get_pixel(60, 160)
+        );
+        let destination = directory.path().join("annotated.pdf");
+        cinnabar_pdf::export_highlights(&source, &destination, &highlights).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        let exported = Document::open(&destination).unwrap();
+        assert_eq!(exported.page_count, 3);
+        for page in 1..=3 {
+            assert!(
+                exported
+                    .page_text(page)
+                    .unwrap()
+                    .contains("Native reader fixture")
+            );
+            let rendered = Document::render_file(&destination, page, 240).unwrap();
+            let pixel = rendered.buffer().get_pixel(60, 160);
+            if page == 2 {
+                assert_ne!(pixel, base.buffer().get_pixel(60, 160));
+            } else {
+                assert_eq!(pixel, base.buffer().get_pixel(60, 160));
+            }
+        }
     }
 }

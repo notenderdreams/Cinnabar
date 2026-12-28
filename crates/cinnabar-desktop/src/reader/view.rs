@@ -423,6 +423,19 @@ impl Render for Reader {
             .track_focus(&self.focus)
             .key_context("Reader")
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !event.keystroke.modifiers.modified() && this.focus.is_focused(window) {
+                    let tool = match event.keystroke.key.as_str() {
+                        "v" | "escape" => Some(0),
+                        "l" => Some(1),
+                        "r" => Some(3),
+                        _ => None,
+                    };
+                    if let Some(tool) = tool {
+                        this.select_tool(tool, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if event.keystroke.key == "space"
                     && !event.keystroke.modifiers.modified()
                     && this.focus.is_focused(window)

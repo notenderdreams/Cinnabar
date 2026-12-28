@@ -510,7 +510,7 @@ impl Strip {
                         let selected = selection.index == index;
                         let available = match self {
                             Self::Panel | Self::Layout => index == 0,
-                            Self::Tools { .. } => index <= 1,
+                            Self::Tools { .. } => matches!(index, 0 | 1 | 3),
                         };
                         let color = if selected && tools {
                             ON_ACCENT
@@ -533,8 +533,12 @@ impl Strip {
                                 el.hover(|s| s.bg(rgb(ui.hover)))
                             })
                             .when(!available, |button| button.opacity(0.35).cursor_default())
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 if !available {
+                                    return;
+                                }
+                                if matches!(self, Self::Tools { .. }) {
+                                    this.select_tool(index, window, cx);
                                     return;
                                 }
                                 let state = match self {
@@ -543,15 +547,6 @@ impl Strip {
                                     Self::Tools { .. } => &mut this.dock_selection,
                                 };
                                 state.select(index);
-                                if matches!(self, Self::Tools { .. }) {
-                                    let color = this
-                                        .color_picker
-                                        .read(cx)
-                                        .value()
-                                        .map(Reader::custom_highlight)
-                                        .unwrap_or(0xffda42c0);
-                                    this.set_highlight_color((index == 1).then_some(color), cx);
-                                }
                                 cx.notify();
                             }))
                             .child(icon(glyph, size, color).group_hover(label, |s| {

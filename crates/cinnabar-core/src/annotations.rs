@@ -186,6 +186,37 @@ impl AnnotationDocument {
         })
     }
 
+    pub fn add_area_highlight(
+        &self,
+        page: u32,
+        rect: NormalizedRect,
+        color: u32,
+        page_count: u32,
+    ) -> Result<()> {
+        if page == 0 || page > page_count {
+            bail!("The highlight does not belong to a valid PDF page.");
+        }
+        rect.validate()?;
+        let [r, g, b, alpha] = color.to_be_bytes();
+        let annotation = json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "type": "highlight-rect",
+            "pageNumber": page,
+            "x": rect.x,
+            "y": rect.y,
+            "width": rect.width,
+            "height": rect.height,
+            "color": format!("#{r:02x}{g:02x}{b:02x}"),
+            "opacity": f64::from(alpha) / 255.,
+            "style": "box",
+            "createdAt": now_ms(),
+        });
+        self.modify(|record| {
+            record.annotations.push(annotation);
+            Ok(())
+        })
+    }
+
     pub fn import_json(&self, input: &str, page_count: u32) -> Result<()> {
         let imported = parse_record(input)?;
         for annotation in &imported.annotations {
@@ -393,6 +424,55 @@ mod tests {
         assert_eq!(json["annotations"][0]["pageNumber"], 2);
         assert_eq!(json["annotations"][0]["type"], "highlight-text");
         assert_eq!(json["annotations"][0]["text"], "highlighted text");
+    }
+
+    #[test]
+    fn area_highlights_survive_reopening_transfer_and_pdf_export() {
+        let (directory, source, document) = fixture();
+        let rect = highlight(2).rects[0];
+        document.add_area_highlight(2, rect, 0xffa657c0, 3).unwrap();
+        drop(document);
+        let reopened = AnnotationDocument::open(directory.path(), &source).unwrap();
+        let output = reopened.export_json().unwrap();
+        let json: Value = serde_json::from_str(&output).unwrap();
+        let annotation = &json["annotations"][0];
+        assert_eq!(annotation["type"], "highlight-rect");
+        assert_eq!(annotation["pageNumber"], 2);
+        assert_eq!(annotation["style"], "box");
+        assert!(annotation.get("rects").is_none());
+        let exported = reopened.export_highlights(3).unwrap();
+        assert_eq!(exported[0].page, 2);
+        assert_eq!(exported[0].color, 0xffa657c0);
+        assert_eq!(exported[0].rects[0].x, rect.x);
+        assert_eq!(exported[0].rects[0].height, rect.height);
+        let (_other_directory, _other_source, other) = fixture();
+        other.import_json(&output, 3).unwrap();
+        assert_eq!(other.export_highlights(3).unwrap()[0].color, 0xffa657c0);
+    }
+
+    #[test]
+    fn area_highlights_reject_invalid_pages_and_rectangles_without_writing() {
+        let (_directory, _source, document) = fixture();
+        let rect = highlight(1).rects[0];
+        for page in [0, 4] {
+            assert!(document
+                .add_area_highlight(page, rect, 0xffa657c0, 3)
+                .is_err());
+        }
+        for invalid in [
+            NormalizedRect { width: 0., ..rect },
+            NormalizedRect { x: -0.1, ..rect },
+            NormalizedRect { width: 1., ..rect },
+            NormalizedRect {
+                height: f32::NAN,
+                ..rect
+            },
+        ] {
+            assert!(document
+                .add_area_highlight(1, invalid, 0xffa657c0, 3)
+                .is_err());
+        }
+        assert_eq!(document.count().unwrap(), 0);
     }
 
     #[test]

@@ -208,7 +208,7 @@ impl Reader {
                 if let Some(color) = color {
                     this.preferred_highlight = Self::custom_highlight(*color);
                 }
-                let color = if this.dock_selection.index == 1 {
+                let color = if matches!(this.dock_selection.index, 1 | 3) {
                     color.map(Self::custom_highlight)
                 } else {
                     None
@@ -288,6 +288,8 @@ impl Reader {
                 if !window.is_window_active() {
                     this.pan_drag = None;
                     this.pan_space_held = false;
+                    this.drag_start = None;
+                    this.live_selection.clear();
                     cx.notify();
                 }
             }),
@@ -350,6 +352,16 @@ impl Reader {
         cx.notify();
     }
 
+    fn select_tool(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(index, 0 | 1 | 3) {
+            return;
+        }
+        self.dock_selection.select(index);
+        let color = (index != 0).then_some(self.preferred_highlight);
+        self.set_highlight_color(color, cx);
+        self.focus.focus(window);
+    }
+
     fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
         (
             ((position.x - bounds.origin.x) / bounds.size.width).clamp(0., 1.),
@@ -369,7 +381,11 @@ impl Reader {
         let end = Self::page_point(bounds, position);
         let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
         let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
-        self.live_selection = if dx.max(dy) >= 3. {
+        self.live_selection = if self.dock_selection.index == 3 {
+            annotations::area_bounds(start, end, bounds.size)
+                .into_iter()
+                .collect()
+        } else if dx.max(dy) >= 3. {
             self.document.selection_bounds(page, start, end)
         } else {
             Vec::new()
@@ -381,6 +397,7 @@ impl Reader {
         page: usize,
         bounds: Bounds<Pixels>,
         position: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self
@@ -392,8 +409,11 @@ impl Reader {
         self.update_live_selection(page, bounds, position);
         self.drag_start = None;
         let selection = std::mem::take(&mut self.live_selection);
-        if let Some(color) = self.highlight_color.filter(|_| !selection.is_empty()) {
-            self.save_highlight(page, selection, color, cx);
+        if let Some(color) = self.highlight_color.filter(|_| !selection.is_empty())
+            && self.save_highlight(page, selection, color, cx)
+            && self.dock_selection.index == 3
+        {
+            self.select_tool(0, window, cx);
         }
         cx.notify();
     }
@@ -821,45 +841,43 @@ impl Reader {
                         }),
                     )
                     .when(image.is_some() && self.highlight_color.is_some(), |el| {
-                        el.cursor(CursorStyle::IBeam)
-                            .on_mouse_move(cx.listener(
-                                move |this, event: &MouseMoveEvent, _, cx| {
-                                    if this
-                                        .drag_start
-                                        .is_some_and(|(drag_page, _)| drag_page == page)
-                                    {
-                                        if event.dragging() {
-                                            if let Some(bounds) = move_bounds.get() {
-                                                this.update_live_selection(
-                                                    page,
-                                                    bounds,
-                                                    event.position,
-                                                );
-                                            }
-                                        } else {
-                                            this.drag_start = None;
-                                            this.live_selection.clear();
-                                        }
-                                        cx.notify();
+                        el.cursor(if self.dock_selection.index == 3 {
+                            CursorStyle::Crosshair
+                        } else {
+                            CursorStyle::IBeam
+                        })
+                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                            if this
+                                .drag_start
+                                .is_some_and(|(drag_page, _)| drag_page == page)
+                            {
+                                if event.dragging() {
+                                    if let Some(bounds) = move_bounds.get() {
+                                        this.update_live_selection(page, bounds, event.position);
                                     }
-                                },
-                            ))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                                    if let Some(bounds) = up_bounds.get() {
-                                        this.finish_selection(page, bounds, event.position, cx);
-                                    }
-                                }),
-                            )
-                            .on_mouse_up_out(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                                    if let Some(bounds) = out_bounds.get() {
-                                        this.finish_selection(page, bounds, event.position, cx);
-                                    }
-                                }),
-                            )
+                                } else {
+                                    this.drag_start = None;
+                                    this.live_selection.clear();
+                                }
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                                if let Some(bounds) = up_bounds.get() {
+                                    this.finish_selection(page, bounds, event.position, window, cx);
+                                }
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                                if let Some(bounds) = out_bounds.get() {
+                                    this.finish_selection(page, bounds, event.position, window, cx);
+                                }
+                            }),
+                        )
                     })
                     .when_some(self.pan_cursor(window), |el, cursor| el.cursor(cursor))
                     .when(image.is_none(), |el| {
