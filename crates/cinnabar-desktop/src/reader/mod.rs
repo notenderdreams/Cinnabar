@@ -5,6 +5,7 @@ pub(crate) mod controls;
 mod display;
 mod drawing;
 mod eraser;
+mod explanation;
 mod files;
 #[cfg(test)]
 mod input_tests;
@@ -65,6 +66,7 @@ pub(crate) struct Reader {
     annotation_task: Option<Task<()>>,
     file_task: Option<Task<()>>,
     copy_task: Option<Task<()>>,
+    region_prompt: Option<Entity<explanation::RegionPrompt>>,
     ai_input: Entity<InputState>,
     ai_messages: Vec<assistant::ChatMessage>,
     ai_error: Option<String>,
@@ -260,6 +262,7 @@ impl Reader {
             annotation_task: None,
             file_task: None,
             copy_task: None,
+            region_prompt: None,
             ai_input,
             ai_messages: Vec::new(),
             ai_error: None,
@@ -376,7 +379,7 @@ impl Reader {
     }
 
     fn select_tool(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(index, 0..=5 | 9) {
+        if !matches!(index, 0..=6 | 9) {
             return;
         }
         self.pan_drag = None;
@@ -414,7 +417,7 @@ impl Reader {
         }
         let dx = (start.0 - end.0).abs() * f32::from(bounds.size.width);
         let dy = (start.1 - end.1).abs() * f32::from(bounds.size.height);
-        self.live_selection = if matches!(self.dock_selection.index, 3 | 5) {
+        self.live_selection = if matches!(self.dock_selection.index, 3 | 5 | 6) {
             annotations::area_preview_bounds(start, end, bounds.size)
                 .into_iter()
                 .collect()
@@ -440,13 +443,22 @@ impl Reader {
             self.finish_erasing(page, bounds, position, cx);
             return;
         }
-        if self.dock_selection.index == 5 {
-            let region =
-                annotations::area_bounds(start, Self::page_point(bounds, position), bounds.size);
+        if matches!(self.dock_selection.index, 5 | 6) {
+            let explain = self.dock_selection.index == 6;
+            let end = Self::page_point(bounds, position);
+            let region = if explain {
+                Some(explanation::prompt_bounds(start, end, bounds.size))
+            } else {
+                annotations::area_bounds(start, end, bounds.size)
+            };
             self.cancel_annotation_drag();
             if let Some(region) = region {
-                self.copy_snip(page, region, cx);
                 self.select_tool(0, window, cx);
+                if explain {
+                    self.explain_region(page, region, position, window, cx);
+                } else {
+                    self.copy_snip(page, region, cx);
+                }
             }
             cx.notify();
             return;
@@ -820,7 +832,17 @@ impl Reader {
             .filter(|preview| preview.page == page)
             .into_iter()
             .collect();
-        if self.dock_selection.index == 5
+        if let Some(prompt) = &self.region_prompt {
+            let (target_page, rect) = prompt.read(cx).selection();
+            if target_page == page {
+                area_previews.push(annotations::AreaPreview {
+                    page,
+                    rect,
+                    color: 0x8b5cf614,
+                });
+            }
+        }
+        if matches!(self.dock_selection.index, 5 | 6)
             && self
                 .drag_start
                 .is_some_and(|(drag_page, _)| drag_page == page)
@@ -829,7 +851,11 @@ impl Reader {
                 annotations::AreaPreview {
                     page,
                     rect,
-                    color: 0x3b82f620,
+                    color: if self.dock_selection.index == 6 {
+                        0x8b5cf620
+                    } else {
+                        0x3b82f620
+                    },
                 }
             }));
         }
@@ -951,11 +977,13 @@ impl Reader {
                                         return;
                                     }
                                     if this.highlight_color.is_none()
-                                        && this.dock_selection.index != 5
+                                        && !matches!(this.dock_selection.index, 5 | 6)
                                     {
                                         return;
                                     }
-                                    if this.file_task.is_some() && this.dock_selection.index != 5 {
+                                    if this.file_task.is_some()
+                                        && !matches!(this.dock_selection.index, 5 | 6)
+                                    {
                                         return;
                                     }
                                     let start = Self::page_point(bounds, event.position);
@@ -976,9 +1004,9 @@ impl Reader {
                     .when(
                         image.is_some()
                             && (self.highlight_color.is_some()
-                                || matches!(self.dock_selection.index, 5 | 9)),
+                                || matches!(self.dock_selection.index, 5 | 6 | 9)),
                         |el| {
-                            el.cursor(if matches!(self.dock_selection.index, 2..=5 | 9) {
+                            el.cursor(if matches!(self.dock_selection.index, 2..=6 | 9) {
                                 CursorStyle::Crosshair
                             } else {
                                 CursorStyle::IBeam

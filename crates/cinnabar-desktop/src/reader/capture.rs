@@ -41,13 +41,27 @@ impl Reader {
         region: SelectionBounds,
         cx: &mut Context<Self>,
     ) {
+        match self.capture_region(page, region, cx) {
+            Ok(work) => self.finish_image_copy(work, "snip", cx),
+            Err(error) => {
+                self.error = Some(format!("Could not copy snip: {error}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn capture_region(
+        &self,
+        page: usize,
+        region: SelectionBounds,
+        cx: &Context<Self>,
+    ) -> Result<Task<Result<Vec<u8>, String>>, String> {
         let Some(base) = self
             .renders
             .get(&page)
             .and_then(|render| render.image.clone())
         else {
-            self.error = Some("Could not copy snip: the page image is not ready.".into());
-            return;
+            return Err("The page image is not ready.".into());
         };
         let mut highlights = self.highlights.get(&page).cloned().unwrap_or_default();
         if let Some(preview) = self.pending_area.filter(|preview| preview.page == page) {
@@ -68,7 +82,7 @@ impl Reader {
                 | pdf::ReadingTheme::Nord
                 | pdf::ReadingTheme::Matrix
         );
-        let work = cx.background_executor().spawn(async move {
+        Ok(cx.background_executor().spawn(async move {
             let bytes = base.as_bytes(0).ok_or("The page image is unavailable.")?;
             let size = base.size(0);
             let blend = if inverted {
@@ -97,8 +111,7 @@ impl Reader {
                 .ok_or("The drawing strokes could not be composited.")?
             };
             encode_png(frame, Some(region))
-        });
-        self.finish_image_copy(work, "snip", cx);
+        }))
     }
 
     pub(super) fn copy_page_image(&mut self, cx: &mut Context<Self>) {

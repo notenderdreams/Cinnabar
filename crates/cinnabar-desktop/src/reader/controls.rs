@@ -141,7 +141,7 @@ fn apply_widget_theme(theme: &mut Theme) {
     theme.title_bar_border = rgb(ui.line).into();
 }
 
-const ON_ACCENT: u32 = 0xfdfdff;
+pub(super) const ON_ACCENT: u32 = 0xfdfdff;
 const GLIDE: Duration = Duration::from_millis(200);
 
 pub fn shadow(color: u32, y: f32, blur: f32, spread: f32) -> BoxShadow {
@@ -521,7 +521,7 @@ impl Strip {
                         let selected = selection.index == index;
                         let available = match self {
                             Self::Panel | Self::Layout => index == 0,
-                            Self::Tools { .. } => matches!(index, 0..=5 | 9),
+                            Self::Tools { .. } => matches!(index, 0..=6 | 9),
                         };
                         let color = if selected && tools {
                             ON_ACCENT

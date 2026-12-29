@@ -389,6 +389,14 @@ impl Render for Reader {
             .track_focus(&self.focus)
             .key_context("Reader")
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && this.region_prompt.is_some()
+                {
+                    this.close_region_prompt(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if !event.keystroke.modifiers.modified() && this.focus.is_focused(window) {
                     let tool = match event.keystroke.key.as_str() {
                         "v" | "escape" => Some(0),
@@ -397,6 +405,7 @@ impl Render for Reader {
                         "r" => Some(3),
                         "p" => Some(4),
                         "c" => Some(5),
+                        "a" => Some(6),
                         "e" => Some(9),
                         _ => None,
                     };
@@ -528,6 +537,22 @@ impl Render for Reader {
                     })
                     .children(assistant),
             )
+            .when_some(self.region_prompt.as_ref(), |el, prompt| {
+                el.child(
+                    anchored()
+                        .anchor(Corner::BottomLeft)
+                        .snap_to_window()
+                        .position(prompt.read(cx).anchor())
+                        .offset(point(px(8.), px(78.)))
+                        .child(
+                            div()
+                                .w(px(
+                                    (f32::from(window.viewport_size().width) - 24.).clamp(1., 360.)
+                                ))
+                                .child(prompt.clone()),
+                        ),
+                )
+            })
             .child({
                 let reader = cx.weak_entity();
                 // Capture the drag at the window level so crossing a panel does not interrupt it.

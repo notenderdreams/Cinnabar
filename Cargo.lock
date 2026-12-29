@@ -954,6 +954,7 @@ dependencies = [
  "image",
  "lyon",
  "objc2",
+ "serde_json",
  "tempfile",
  "tokio",
  "uuid",
